@@ -84,9 +84,17 @@ def info(url: str):
 class PrepareReq(BaseModel):
     url: str
     quality: str  # e.g. "1080" or "audio"
+    start: float | None = None  # seconds (optional clip start)
+    end: float | None = None    # seconds (optional clip end)
 
 
-def run_job(job_id: str, url: str, quality: str):
+def fmt_ts(t: float) -> str:
+    h, rem = divmod(t, 3600)
+    m, sec = divmod(rem, 60)
+    return (f"{int(h)}h" if h else "") + f"{int(m):02d}m{sec:06.3f}s"
+
+
+def run_job(job_id: str, url: str, quality: str, start=None, end=None):
     job = JOBS[job_id]
     tmp = tempfile.mkdtemp(prefix="ytdl_")
     job["dir"] = tmp
@@ -97,6 +105,7 @@ def run_job(job_id: str, url: str, quality: str):
             done = d.get("downloaded_bytes") or 0
             job["percent"] = round(done * 100 / total, 1) if total else job["percent"]
             job["speed"] = d.get("speed")
+            job["downloaded"] = d.get("downloaded_bytes")
             job["stage"] = "downloading"
         elif d["status"] == "finished":
             job["stage"] = "processing"
@@ -121,6 +130,15 @@ def run_job(job_id: str, url: str, quality: str):
         else:
             opts["format"] = f"b[height={h}]/b[height<={h}]/b"
 
+    clip = start is not None or end is not None
+    if clip:
+        # Fetch only this time range; re-encode at the cuts so they are millisecond-exact
+        a = max(0.0, start or 0.0)
+        b = end if end is not None else float("inf")
+        opts["download_ranges"] = yt_dlp.utils.download_range_func(None, [(a, b)])
+        opts["force_keyframes_at_cuts"] = True
+        job["clip"] = True
+
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             data = ydl.extract_info(url, download=True)
@@ -131,6 +149,9 @@ def run_job(job_id: str, url: str, quality: str):
         path = max(files, key=os.path.getsize)
         ext = os.path.splitext(path)[1]
         label = "audio" if quality == "audio" else f"{quality}p"
+        if clip:
+            dur = data.get("duration") or 0
+            label += f" {fmt_ts(start or 0)}-{fmt_ts(end if end is not None else dur)}"
         job.update(stage="ready", percent=100, path=path,
                    filename=f"{safe_name(data.get('title', 'video'))} [{label}]{ext}")
     except Exception as e:
@@ -141,9 +162,16 @@ def run_job(job_id: str, url: str, quality: str):
 def prepare(req: PrepareReq):
     if req.quality != "audio" and not req.quality.isdigit():
         raise HTTPException(400, "Bad quality")
+    if req.start is not None or req.end is not None:
+        if not HAS_FFMPEG:
+            raise HTTPException(400, "Downloading a part of a video needs ffmpeg (winget install ffmpeg)")
+        if req.start is not None and req.start < 0:
+            raise HTTPException(400, "Start time can't be negative")
+        if req.start is not None and req.end is not None and req.end <= req.start:
+            raise HTTPException(400, "End time must be after start time")
     job_id = uuid.uuid4().hex
     JOBS[job_id] = {"stage": "starting", "percent": 0, "speed": None}
-    threading.Thread(target=run_job, args=(job_id, req.url, req.quality), daemon=True).start()
+    threading.Thread(target=run_job, args=(job_id, req.url, req.quality, req.start, req.end), daemon=True).start()
     return {"job": job_id}
 
 
@@ -152,7 +180,7 @@ def progress(job_id: str):
     job = JOBS.get(job_id)
     if not job:
         raise HTTPException(404, "Unknown job")
-    return {k: job.get(k) for k in ("stage", "percent", "speed", "error", "filename")}
+    return {k: job.get(k) for k in ("stage", "percent", "speed", "downloaded", "clip", "error", "filename")}
 
 
 @app.get("/api/file/{job_id}")

@@ -83,6 +83,19 @@
   .chip:hover{background:#2f3443}
   .sec{border-top:1px solid var(--line)}
   .sec h3{font-size:13px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted);margin-bottom:10px}
+  .clip{padding:14px 16px;border-bottom:1px solid var(--line)}
+  .clip h3{font-size:13px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted);margin-bottom:10px}
+  .clipbox{display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:start}
+  .tf label{display:block;font-size:12px;color:var(--muted);margin-bottom:5px}
+  .tf input{width:100%;background:#12141a;border:1px solid var(--line);color:var(--text);border-radius:10px;padding:10px 12px;
+            font-size:16px;font-variant-numeric:tabular-nums;outline:0;font-family:ui-monospace,Consolas,monospace}
+  .tf input:focus{border-color:var(--accent2)}
+  .tf input.bad{border-color:#ff5b5b}
+  .tf .hint{font-size:12px;color:var(--muted);margin-top:5px;min-height:16px}
+  .tf .hint.err{color:#ff7b7b}
+  #clipsum{font-size:13px;margin-top:8px;color:var(--muted)}
+  #clipsum b{color:var(--ok)}
+  @media(max-width:600px){.clipbox{grid-template-columns:1fr 1fr}}
   @media(max-width:600px){.head{flex-direction:column}.head img{width:100%}.grid{grid-template-columns:1fr}}
 </style>
 </head>
@@ -111,6 +124,23 @@
           <h2 id="title"></h2>
           <div class="meta" id="meta"></div>
         </div>
+      </div>
+      <div class="clip">
+        <h3>Download only a part (optional)</h3>
+        <div class="clipbox">
+          <div class="tf">
+            <label for="cstart">Start time</label>
+            <input id="cstart" placeholder="0:32:25.006" autocomplete="off" />
+            <div class="hint" id="hstart">h:mm:ss.mmm</div>
+          </div>
+          <div class="tf">
+            <label for="cend">End time</label>
+            <input id="cend" placeholder="0:37:32.082" autocomplete="off" />
+            <div class="hint" id="hend">h:mm:ss.mmm</div>
+          </div>
+          <div class="tf"><label>&nbsp;</label><button class="ghost" id="cclear" style="padding:10px 14px">Clear</button></div>
+        </div>
+        <div id="clipsum">Leave both empty to download the whole video. Only the selected part is downloaded, not the full video.</div>
       </div>
       <div class="list" id="list"></div>
       <div class="note" id="note"></div>
@@ -238,8 +268,59 @@ $("go").onclick = async () => {
   $("go").disabled = false; $("go").textContent = "Get options";
 };
 
+/* ---- clip range ---- */
+let ytDur = 0;
+function parseTime(str){
+  const s = str.trim().toLowerCase().replace(/,/g, ".");
+  if (!s) return null;
+  if (/[a-z]/.test(s)){                       // "32m 25s 6ms" style
+    if (/[^0-9hms.\s]/.test(s)) return NaN;
+    let t = 0, ok = false, m; const re = /(\d+(?:\.\d+)?)\s*(ms|h|m|s)/g;
+    while ((m = re.exec(s))){ ok = true; const v = +m[1];
+      t += m[2] === "h" ? v*3600 : m[2] === "m" ? v*60 : m[2] === "s" ? v : v/1000; }
+    return ok ? t : NaN;
+  }
+  const parts = s.split(":");                 // "h:mm:ss.mmm" / "mm:ss.mmm" / "ss.mmm"
+  if (parts.length > 3 || parts.some(p => !/^\d+(\.\d+)?$/.test(p))) return NaN;
+  if (parts.slice(0, -1).some(p => p.includes("."))) return NaN;
+  return parts.reduce((a, p) => a*60 + +p, 0);
+}
+const hms = t => { const ms = Math.round(t*1000), h = Math.floor(ms/3600000), m = Math.floor(ms%3600000/60000),
+  sec = Math.floor(ms%60000/1000), r = ms%1000;
+  return `${h}:${String(m).padStart(2,"0")}:${String(sec).padStart(2,"0")}.${String(r).padStart(3,"0")}`; };
+const human = t => { const ms = Math.round(t*1000), h = Math.floor(ms/3600000), m = Math.floor(ms%3600000/60000),
+  sec = Math.floor(ms%60000/1000), r = ms%1000;
+  return [h && `${h} h`, (h || m) && `${m} min`, `${sec} s`, `${r} ms`].filter(Boolean).join(" "); };
+
+function readClip(){
+  const out = { ok:true, start:null, end:null };
+  [["cstart","hstart","start"],["cend","hend","end"]].forEach(([i, h, k]) => {
+    const v = parseTime($(i).value), hint = $(h);
+    $(i).classList.remove("bad"); hint.className = "hint";
+    if (v === null){ hint.textContent = "h:mm:ss.mmm"; return; }
+    if (isNaN(v)){ $(i).classList.add("bad"); hint.className = "hint err"; hint.textContent = "Use h:mm:ss.mmm, e.g. 0:32:25.006"; out.ok = false; return; }
+    if (ytDur && v > ytDur){ $(i).classList.add("bad"); hint.className = "hint err"; hint.textContent = `Video is only ${hms(ytDur)} long`; out.ok = false; return; }
+    hint.textContent = "= " + human(v); out[k] = v;
+  });
+  const cs = $("clipsum");
+  if (out.ok && out.start !== null && out.end !== null && out.end <= out.start){
+    out.ok = false; $("cend").classList.add("bad"); $("hend").className = "hint err"; $("hend").textContent = "End must be after start";
+  }
+  if (!out.ok) cs.innerHTML = "Fix the time above to continue.";
+  else if (out.start === null && out.end === null) cs.innerHTML = "Leave both empty to download the whole video. Only the selected part is downloaded, not the full video.";
+  else {
+    const a = out.start ?? 0, b = out.end ?? ytDur;
+    cs.innerHTML = `Clip: <b>${hms(a)} → ${b ? hms(b) : "end"}</b>` + (b ? ` • length <b>${hms(b - a)}</b>` : "") +
+      " — only this part will be downloaded. Sizes below are for the full video.";
+  }
+  return out;
+}
+["cstart","cend"].forEach(i => $(i).addEventListener("input", readClip));
+$("cclear").onclick = () => { $("cstart").value = ""; $("cend").value = ""; readClip(); };
+
 function renderYT(d){
-  $("thumb").src = d.thumbnail || "";
+  ytDur = d.duration || 0; readClip();
+  $("thumb").src = d.thumbnail || ""; $("thumb").style.display = d.thumbnail ? "" : "none";
   $("title").textContent = d.title;
   $("meta").textContent = [d.channel, fmtTime(d.duration)].filter(Boolean).join(" • ");
   const rows = d.resolutions.map(r => ({
@@ -263,10 +344,13 @@ function renderYT(d){
 async function downloadYT(row){
   const btn = row.querySelector("button"), bar = row.querySelector(".bar"),
         fill = bar.querySelector("i"), txt = row.querySelector(".txt"), orig = txt.textContent;
+  const clip = readClip();
+  if (!clip.ok){ $("cstart").scrollIntoView({ behavior:"smooth", block:"center" }); return; }
+  const isClip = clip.start !== null || clip.end !== null;
   btn.disabled = true; btn.innerHTML = '<span class="spin"></span>'; bar.style.display = "block"; fill.style.width = "0";
   try{
     const r = await fetch("/api/prepare", { method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({ url: currentUrl, quality: row.dataset.q }) });
+      body: JSON.stringify({ url: currentUrl, quality: row.dataset.q, start: clip.start, end: clip.end }) });
     const { job, detail } = await r.json();
     if(!r.ok) throw new Error(detail || "Failed");
     while(true){
@@ -274,9 +358,11 @@ async function downloadYT(row){
       const p = await (await fetch("/api/progress/" + job)).json();
       if(p.stage === "error") throw new Error(p.error);
       fill.style.width = (p.percent || 0) + "%";
-      if(p.stage === "processing") txt.textContent = "Merging video + audio…";
-      else if(p.stage === "downloading")
-        txt.textContent = `Downloading ${p.percent || 0}%` + (p.speed ? ` • ${fmtSize(p.speed)}/s` : "");
+      if(p.stage === "processing") txt.textContent = isClip ? "Finishing clip…" : "Merging video + audio…";
+      else if(p.stage === "downloading" || (isClip && p.stage === "starting"))
+        txt.textContent = isClip
+          ? `Downloading clip${p.downloaded ? " • " + fmtSize(p.downloaded) : "…"}` + (p.speed ? ` • ${fmtSize(p.speed)}/s` : "")
+          : `Downloading ${p.percent || 0}%` + (p.speed ? ` • ${fmtSize(p.speed)}/s` : "");
       if(p.stage === "ready"){
         const a = document.createElement("a"); a.href = "/api/file/" + job; a.download = p.filename || "";
         document.body.appendChild(a); a.click(); a.remove();

@@ -4,6 +4,10 @@ Paste a YouTube link → see every available resolution (4K … 144p + audio-onl
 
 Built with a plain HTML/JS front end and a small FastAPI + [yt-dlp](https://github.com/yt-dlp/yt-dlp) server.
 
+## Download only a part
+After **Get options**, fill the **Start time** and **End time** boxes (e.g. `0:32:25.006` → `0:37:32.082`; `32:25.006` or `32m 25s 6ms` also work) and click Download on any quality.
+Only that section is fetched from YouTube — not the whole video — and the cuts are re-encoded so they land on the exact frame (accuracy = 1 frame, e.g. 33 ms at 30 fps). Leave one box empty to go from the beginning / to the end. Needs ffmpeg.
+
 ## Loop Finder
 Upload any video (or GIF) in the **Loop Finder** tab:
 
