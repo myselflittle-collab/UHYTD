@@ -263,60 +263,57 @@ def _yt_download(sess: dict):
     sess.update(title=data.get("title") or "video", name=data.get("title") or "video",
                 heights=heights, yt_duration=dur, scanned=limit or dur, stage="downloading", percent=0)
 
-    # Let yt-dlp pick the small stream, then read it with ffmpeg ourselves so we get live progress
-    opts = dict(base, format="bv*[height<=360][vcodec^=avc1]/bv*[height<=360][ext=mp4]/bv*[height<=360]/"
-                             "b[height<=360]/wv*/w/b")
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        sel = ydl.process_ie_result(data, download=False)
-    fmt = sel if sel.get("url") else (sel.get("requested_formats") or [{}])[0]
-    if not fmt.get("url"):
-        raise RuntimeError("Could not get a stream URL for this video")
+    # Download the small copy THROUGH yt-dlp (it sends the login and solves YouTube's checks;
+    # a plain ffmpeg request gets "403 Forbidden"). A watcher thread reports live progress.
+    fmt = "bv*[height<=360][vcodec^=avc1]/bv*[height<=360][ext=mp4]/bv*[height<=360]/b[height<=360]/wv*/w/b"
     total = limit or dur or 0
-    out = os.path.join(sess["dir"], "analysis.mp4")
-    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y"]
-    hdrs = fmt.get("http_headers") or {}
-    if hdrs:
-        cmd += ["-headers", "".join(f"{k}: {v}\r\n" for k, v in hdrs.items())]
-    cmd += ["-i", fmt["url"]]
+    est = 0
+    try:
+        best = [f for f in data.get("formats") or [] if (f.get("height") or 0) <= 360 and f.get("vcodec") not in (None, "none")]
+        best = max(best, key=lambda f: f.get("height") or 0) if best else None
+        if best:
+            size = best.get("filesize") or best.get("filesize_approx") or 0
+            est = size * (total / dur) if size and dur and total else size
+    except Exception:
+        pass
+
+    def hook(d):
+        if d["status"] == "downloading":
+            done = d.get("downloaded_bytes") or 0
+            tot = d.get("total_bytes") or d.get("total_bytes_estimate") or est
+            sess["dl_bytes"] = done
+            if tot:
+                sess["percent"] = round(min(done / tot, 0.99) * 100, 1)
+
+    stop = threading.Event()
+
+    def watch():   # the section downloader (used for "Scan first N min") gives no progress itself
+        while not stop.wait(1.0):
+            try:
+                n = sum(os.path.getsize(os.path.join(sess["dir"], f)) for f in os.listdir(sess["dir"])
+                        if f.startswith("analysis."))
+            except Exception:
+                continue
+            if n:
+                sess["dl_bytes"] = max(n, sess.get("dl_bytes") or 0)
+                if est:
+                    sess["percent"] = round(min(n / est, 0.99) * 100, 1)
+    threading.Thread(target=watch, daemon=True).start()
+
+    opts = dict(base, format=fmt, outtmpl=os.path.join(sess["dir"], "analysis.%(ext)s"),
+                progress_hooks=[hook], retries=5, socket_timeout=30)
     if limit:
-        cmd += ["-t", f"{limit:.3f}"]
-    cmd += ["-an", "-sn", "-c", "copy", "-movflags", "+faststart", "-progress", "pipe:1", "-nostats", out]
-
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    sess["dl_last"] = time.time()
-    stalled = {"v": False}
-
-    def watchdog():
-        while p.poll() is None:
-            time.sleep(2)
-            if time.time() - sess["dl_last"] > 60:
-                stalled["v"] = True
-                p.kill()
-    threading.Thread(target=watchdog, daemon=True).start()
-
-    seen = (None, None)
-    for line in p.stdout:
-        k, _, v = line.strip().partition("=")
-        if k == "out_time_us" and v.isdigit():
-            t = int(v) / 1e6
-            sess["dl_time"] = t
-            if total:
-                sess["percent"] = round(min(t / total, 1) * 100, 1)
-        elif k == "total_size" and v.isdigit():
-            sess["dl_bytes"] = int(v)
-        elif k == "progress":
-            cur = (sess.get("dl_time"), sess.get("dl_bytes"))
-            if cur != seen:
-                seen = cur
-                sess["dl_last"] = time.time()
-    err = p.stderr.read()
-    p.wait()
-    if stalled["v"]:
-        raise RuntimeError("Download stalled for 60 s — YouTube may be throttling. "
-                           "Run 'pip install -U yt-dlp' and try again, or lower 'Scan first'.")
-    if p.returncode or not os.path.exists(out) or os.path.getsize(out) < 1000:
-        raise RuntimeError("Could not download the video for analysis: " + (err or "")[-300:])
-    sess["path"] = out
+        opts["download_ranges"] = yt_dlp.utils.download_range_func(None, [(0, limit)])
+    try:
+        run_ytdlp(opts, lambda y: y.download([url]))
+    finally:
+        stop.set()
+    files = [os.path.join(sess["dir"], f) for f in os.listdir(sess["dir"])
+             if f.startswith("analysis.") and not f.endswith((".part", ".ytdl"))]
+    if not files or os.path.getsize(max(files, key=os.path.getsize)) < 1000:
+        raise RuntimeError("Could not download the video for analysis")
+    sess["path"] = max(files, key=os.path.getsize)
+    sess["percent"] = 100
 
 
 def _job(sid: str):
