@@ -311,9 +311,21 @@ function readClip(){
   else {
     const a = out.start ?? 0, b = out.end ?? ytDur;
     cs.innerHTML = `Clip: <b>${hms(a)} → ${b ? hms(b) : "end"}</b>` + (b ? ` • length <b>${hms(b - a)}</b>` : "") +
-      " — only this part will be downloaded. Sizes below are for the full video.";
+      " — only this part will be downloaded. ";
   }
+  updateRows(out);
   return out;
+}
+/* When a part is selected, every row's button becomes "Download clip" and shows the clip's estimated size */
+function updateRows(c){
+  const isClip = c.ok && (c.start !== null || c.end !== null);
+  const frac = isClip && ytDur ? Math.max(0, ((c.end ?? ytDur) - (c.start ?? 0)) / ytDur) : 1;
+  document.querySelectorAll("#list .row").forEach(row => {
+    const btn = row.querySelector("button"), txt = row.querySelector(".txt");
+    if (!btn.disabled) btn.textContent = isClip ? "⬇ Download clip" : "Download";
+    if (!row.dataset.busy) txt.textContent = row.dataset.kind + " • ~" + fmtSize(+row.dataset.size * frac) + (isClip ? " (clip)" : "");
+  });
+  $("clipsum").innerHTML += isClip ? " Pick a quality below and press <b>⬇ Download clip</b>." : "";
 }
 ["cstart","cend"].forEach(i => $(i).addEventListener("input", readClip));
 $("cclear").onclick = () => { $("cstart").value = ""; $("cend").value = ""; readClip(); };
@@ -325,16 +337,17 @@ function renderYT(d){
   $("meta").textContent = [d.channel, fmtTime(d.duration)].filter(Boolean).join(" • ");
   const rows = d.resolutions.map(r => ({
     q: String(r.height), badge: label(r.height), hd: r.height >= 720,
-    info: `MP4 video${r.fps ? " • " + Math.round(r.fps) + "fps" : ""} • ~${fmtSize(r.size)}`
+    kind: `MP4 video${r.fps ? " • " + Math.round(r.fps) + "fps" : ""}`, size: r.size
   }));
-  rows.push({ q: "audio", badge: "Audio", hd:false, info: `M4A audio only • ~${fmtSize(d.audio_size)}` });
+  rows.push({ q: "audio", badge: "Audio", hd:false, kind: "M4A audio only", size: d.audio_size });
   $("list").innerHTML = rows.map(r => `
-    <div class="row" data-q="${r.q}">
+    <div class="row" data-q="${r.q}" data-kind="${r.kind}" data-size="${r.size || 0}">
       <div class="badge ${r.hd ? "hd" : ""}">${r.badge}</div>
-      <div class="info"><div class="txt">${r.info}</div><div class="bar"><i></i></div></div>
+      <div class="info"><div class="txt"></div><div class="bar"><i></i></div></div>
       <button>Download</button>
     </div>`).join("");
   $("list").querySelectorAll(".row").forEach(row => row.querySelector("button").onclick = () => downloadYT(row));
+  readClip();
   $("note").textContent = d.ffmpeg
     ? "Sizes are approximate. HD files are merged on your computer, so they take a moment to prepare."
     : "ffmpeg isn't installed, so only qualities with built-in audio are shown (usually up to 360p). Install ffmpeg and restart the server to unlock 720p/1080p/4K.";
@@ -347,7 +360,7 @@ async function downloadYT(row){
   const clip = readClip();
   if (!clip.ok){ $("cstart").scrollIntoView({ behavior:"smooth", block:"center" }); return; }
   const isClip = clip.start !== null || clip.end !== null;
-  btn.disabled = true; btn.innerHTML = '<span class="spin"></span>'; bar.style.display = "block"; fill.style.width = "0";
+  row.dataset.busy = "1"; btn.disabled = true; btn.innerHTML = '<span class="spin"></span>'; bar.style.display = "block"; fill.style.width = "0";
   try{
     const r = await fetch("/api/prepare", { method:"POST", headers:{"Content-Type":"application/json"},
       body: JSON.stringify({ url: currentUrl, quality: row.dataset.q, start: clip.start, end: clip.end }) });
@@ -371,8 +384,8 @@ async function downloadYT(row){
       }
     }
   }catch(e){ txt.textContent = "Error: " + e.message; txt.style.color = "#ff7b7b"; }
-  btn.disabled = false; btn.textContent = "Download";
-  setTimeout(() => { bar.style.display = "none"; fill.style.background = ""; txt.style.color = ""; txt.textContent = orig; }, 6000);
+  btn.disabled = false; btn.textContent = isClip ? "⬇ Download clip" : "Download";
+  setTimeout(() => { row.dataset.busy = ""; bar.style.display = "none"; fill.style.background = ""; txt.style.color = ""; readClip(); }, 6000);
 }
 
 /* ================= LOOP FINDER ================= */
