@@ -22,10 +22,17 @@ from starlette.background import BackgroundTask
 
 import loop
 from fastapi import File, Request, UploadFile
-from ytauth import (run_ytdlp, auth_opts, clean_error, cookie_status, origin_ok, remove_cookies,
+from ytauth import (video_fmt, run_ytdlp, auth_opts, clean_error, cookie_status, origin_ok, remove_cookies,
                     save_cookie_list, save_cookie_text)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+if os.name == "nt":   # if ffmpeg ever crashes, report it in the app instead of a Windows "stopped working" popup
+    try:
+        import ctypes
+        ctypes.windll.kernel32.SetErrorMode(0x0001 | 0x0002 | 0x8000)
+    except Exception:
+        pass
 HAS_FFMPEG = shutil.which("ffmpeg") is not None
 
 app = FastAPI(title="YT Downloader")
@@ -280,8 +287,7 @@ def run_job(job_id: str, url: str, quality: str, start=None, end=None, browser=N
         h = int(quality)
         if HAS_FFMPEG:
             opts["format"] = (
-                f"bv*[height={h}][ext=mp4]+ba[ext=m4a]/"
-                f"bv*[height={h}]+ba/b[height={h}]/bv*[height<={h}]+ba/b"
+                "/".join(f"{v}+ba[ext=m4a]/{v}+ba" for v in video_fmt(h).split("/")) + f"/b[height<={h}]/b"
             )
             opts["merge_output_format"] = "mp4"
         else:

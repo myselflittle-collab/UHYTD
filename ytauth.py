@@ -57,6 +57,9 @@ def clean_error(e) -> str:
     if "dpapi" in low or "app-bound" in low or "decrypt" in low:
         return ("Chrome/Edge lock their cookies on Windows. Use the UHYTD extension instead (Connect button "
                 "at the top), or upload a cookies.txt file.")
+    if "ffmpeg exited with code" in low or "3221225" in low:
+        return ("ffmpeg crashed while converting this video. Try a lower quality (1080p or below), "
+                "or update ffmpeg (winget upgrade ffmpeg).")
     if "could not find" in low and "cookies database" in low:
         return "That browser isn't installed or has no profile. Pick another browser in 'YouTube login'."
     return msg[:400]
@@ -169,3 +172,11 @@ def run_ytdlp(opts: dict, fn):
             raise
     with yt_dlp.YoutubeDL({**opts, "extractor_args": FALLBACK_CLIENTS}) as ydl:
         return fn(ydl)
+
+
+def video_fmt(h: int) -> str:
+    """Prefer H.264 (works with every ffmpeg), then VP9, then anything (AV1) — exact height first."""
+    out = []
+    for cmp in (f"height={h}", f"height<={h}"):
+        out += [f"bv*[{cmp}][vcodec^=avc1]", f"bv*[{cmp}][vcodec^=vp09]", f"bv*[{cmp}][vcodec^=vp9]", f"bv*[{cmp}]"]
+    return "/".join(out)

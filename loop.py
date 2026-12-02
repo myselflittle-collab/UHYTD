@@ -25,7 +25,7 @@ import uuid
 import numpy as np
 import yt_dlp
 
-from ytauth import auth_opts, clean_error, run_ytdlp
+from ytauth import auth_opts, clean_error, run_ytdlp, video_fmt
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -494,8 +494,8 @@ def _hq_job(jid, sess, a, b, quality, audio, repeat):
                 job["stage"] = "processing"
 
         h = int(quality)
-        vfmt = f"bv*[height={h}][ext=mp4]/bv*[height={h}]/bv*[height<={h}]"
-        fmt = f"{vfmt}+ba[ext=m4a]/{vfmt}+ba/b[height<={h}]/b" if audio else f"{vfmt}/b[height<={h}]/b"
+        vfmt = video_fmt(h)
+        fmt = ("/".join(f"{v}+ba[ext=m4a]/{v}+ba" for v in vfmt.split("/")) if audio else vfmt) + f"/b[height<={h}]/b"
         opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "format": fmt,
                 "merge_output_format": "mp4",
                 "outtmpl": os.path.join(out, "section.%(ext)s"),
