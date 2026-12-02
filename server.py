@@ -45,6 +45,18 @@ def index():
 
 app.mount("/assets", StaticFiles(directory=os.path.join(BASE_DIR, "assets")), name="assets")
 
+@app.get("/api/diag")
+def diag():
+    import ytauth
+    try:
+        import yt_dlp_ejs  # noqa: F401
+        ejs = True
+    except Exception:
+        ejs = False
+    return {"yt_dlp": yt_dlp.version.__version__, "deno": ytauth.DENO, "ejs": ejs,
+            "ffmpeg": HAS_FFMPEG, "login": cookie_status().get("connected", False)}
+
+
 @app.get("/api/where")
 def where():
     return {"extension": os.path.join(BASE_DIR, "extension")}

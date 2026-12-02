@@ -13,6 +13,23 @@ import os
 import re
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def ensure_js_runtime() -> str | None:
+    """yt-dlp needs a JavaScript runtime (Deno) to unlock YouTube's formats.
+    The 'deno' pip package ships it; make sure its folder is on PATH for yt-dlp."""
+    import shutil
+    try:
+        from deno import find_deno_bin
+        d = os.path.dirname(find_deno_bin())
+        if d not in os.environ.get("PATH", "").split(os.pathsep):
+            os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
+    except Exception:
+        pass
+    return shutil.which("deno")
+
+
+DENO = ensure_js_runtime()
 COOKIE_FILE = os.path.join(BASE_DIR, "cookies.txt")
 BROWSERS = {"firefox", "chrome", "edge", "brave", "opera", "vivaldi", "chromium", "safari"}
 

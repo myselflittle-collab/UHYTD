@@ -7,7 +7,7 @@ rem 1) get the latest version of the app (if this folder came from GitHub)
 where git >nul 2>nul && git pull -q >nul 2>nul
 
 rem 2) keep yt-dlp and the other packages up to date (YouTube changes often)
-python -m pip install -q -U yt-dlp >nul 2>nul
+python -m pip install -q -U "yt-dlp[default]" deno >nul 2>nul
 python -m pip install -q -r requirements.txt >nul 2>nul
 
 rem 3) open the app in Chrome (falls back to the default browser) once the server is up
