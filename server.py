@@ -22,7 +22,7 @@ from starlette.background import BackgroundTask
 
 import loop
 from fastapi import File, Request, UploadFile
-from ytauth import (auth_opts, clean_error, cookie_status, origin_ok, remove_cookies,
+from ytauth import (run_ytdlp, auth_opts, clean_error, cookie_status, origin_ok, remove_cookies,
                     save_cookie_list, save_cookie_text)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -55,8 +55,7 @@ def _flat_list(target: str, n: int, browser: str | None):
     opts = {"quiet": True, "no_warnings": True, "extract_flat": "in_playlist", "skip_download": True,
             "playlistend": n, **auth_opts(browser)}
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            data = ydl.extract_info(target, download=False)
+        data = run_ytdlp(opts, lambda y: y.extract_info(target, download=False))
     except Exception as e:
         raise HTTPException(400, clean_error(e))
     items = []
@@ -98,8 +97,7 @@ def feed(name: str, n: int = 48):
     opts = {"quiet": True, "no_warnings": True, "extract_flat": "in_playlist", "skip_download": True,
             "playlistend": n, **auth_opts(None)}
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            data = ydl.extract_info(FEEDS[name], download=False)
+        data = run_ytdlp(opts, lambda y: y.extract_info(FEEDS[name], download=False))
     except Exception as e:
         raise HTTPException(400, clean_error(e))
     items = []
@@ -173,9 +171,8 @@ def delete_cookies(request: Request):
 @app.get("/api/info")
 def info(url: str, browser: str | None = None):
     try:
-        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True,
-                            **auth_opts(browser)}) as ydl:
-            data = ydl.extract_info(url, download=False)
+        data = run_ytdlp({"quiet": True, "no_warnings": True, "noplaylist": True, **auth_opts(browser)},
+                         lambda y: y.extract_info(url, download=False))
     except Exception as e:
         raise HTTPException(400, clean_error(e))
 
@@ -275,8 +272,7 @@ def run_job(job_id: str, url: str, quality: str, start=None, end=None, browser=N
         job["clip"] = True
 
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            data = ydl.extract_info(url, download=True)
+        data = run_ytdlp(opts, lambda y: y.extract_info(url, download=True))
         files = [os.path.join(tmp, f) for f in os.listdir(tmp)
                  if not f.endswith((".part", ".ytdl"))]
         if not files:

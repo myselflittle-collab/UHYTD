@@ -25,7 +25,7 @@ import uuid
 import numpy as np
 import yt_dlp
 
-from ytauth import auth_opts, clean_error
+from ytauth import auth_opts, clean_error, run_ytdlp
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -252,8 +252,7 @@ def _yt_download(sess: dict):
                 sess["percent"] = round(done * 100 / tot, 1)
 
     base = {"quiet": True, "no_warnings": True, "noplaylist": True, **auth_opts(sess.get("browser"))}
-    with yt_dlp.YoutubeDL(base) as ydl:
-        data = ydl.extract_info(url, download=False)
+    data = run_ytdlp(base, lambda y: y.extract_info(url, download=False))
     dur = float(data.get("duration") or 0)
     heights = sorted({f["height"] for f in data.get("formats") or []
                       if f.get("height") and f.get("vcodec") not in (None, "none")}, reverse=True)
@@ -506,8 +505,7 @@ def _hq_job(jid, sess, a, b, quality, audio, repeat):
                 "download_ranges": yt_dlp.utils.download_range_func(None, [(t0, B + pad)]),
                 "force_keyframes_at_cuts": True, "progress_hooks": [hook], **auth_opts(sess.get("browser"))}
         job["stage"] = "downloading"
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            ydl.download([sess["url"]])
+        run_ytdlp(opts, lambda y: y.download([sess["url"]]))
         sec = [os.path.join(out, f) for f in os.listdir(out) if f.startswith("section.")
                and not f.endswith((".part", ".ytdl"))]
         if not sec:

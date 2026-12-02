@@ -129,3 +129,26 @@ def remove_cookies():
             os.remove(p)
         except FileNotFoundError:
             pass
+
+
+# ---------------------------------------------------------------- automatic bot-check fallback
+FALLBACK_CLIENTS = {"youtube": {"player_client": ["tv", "web_safari", "mweb"]}}
+
+
+def is_bot_error(e) -> bool:
+    m = str(e).lower()
+    return ("not a bot" in m) or ("sign in to confirm" in m)
+
+
+def run_ytdlp(opts: dict, fn):
+    """Run fn(YoutubeDL(opts)). If YouTube answers with the bot check, retry once
+    asking as YouTube's TV / Safari / mobile clients, which YouTube checks less strictly."""
+    import yt_dlp
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            return fn(ydl)
+    except Exception as e:
+        if not is_bot_error(e):
+            raise
+    with yt_dlp.YoutubeDL({**opts, "extractor_args": FALLBACK_CLIENTS}) as ydl:
+        return fn(ydl)
