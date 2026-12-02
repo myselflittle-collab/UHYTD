@@ -29,14 +29,102 @@ def clean_error(e) -> str:
     msg = re.sub(r"\x1b\[[0-9;]*m", "", str(e)).replace("ERROR:", "").strip()
     low = msg.lower()
     if "confirm you" in low and "not a bot" in low or "sign in to confirm" in low:
-        return ("YouTube wants a sign-in check. Choose the browser you're signed in to YouTube with in "
-                "'YouTube login' at the top (Firefox works best), or put a cookies.txt file next to server.py.")
+        if os.path.exists(COOKIE_FILE):
+            return ("YouTube wants a sign-in check and the saved login didn't pass — it may be signed out or "
+                    "expired. Open youtube.com, make sure you're signed in, and click Connect in the UHYTD extension again.")
+        return ("YouTube wants a sign-in check. Connect your YouTube login (button at the top) — "
+                "load the UHYTD extension once, or upload a cookies.txt file.")
     if "could not copy" in low and "cookie" in low:
-        return ("Couldn't read that browser's cookies because it is open. Close the browser completely and "
-                "try again, or use Firefox / a cookies.txt file.")
+        return ("Couldn't read that browser's cookies because it is open. Use the UHYTD extension instead "
+                "(Connect button at the top) — it works while the browser is open.")
     if "dpapi" in low or "app-bound" in low or "decrypt" in low:
-        return ("Chrome/Edge lock their cookies on Windows. Choose Firefox in 'YouTube login' (sign in to "
-                "YouTube there once), or export a cookies.txt file and put it next to server.py.")
+        return ("Chrome/Edge lock their cookies on Windows. Use the UHYTD extension instead (Connect button "
+                "at the top), or upload a cookies.txt file.")
     if "could not find" in low and "cookies database" in low:
         return "That browser isn't installed or has no profile. Pick another browser in 'YouTube login'."
     return msg[:400]
+
+
+# ---------------------------------------------------------------- saving cookies
+import json
+import time
+
+META_FILE = os.path.join(BASE_DIR, "cookies_meta.json")
+LOCAL_ORIGIN = re.compile(r"^(https?://(localhost|127\.0\.0\.1)(:\d+)?|chrome-extension://[a-z]{32}|"
+                          r"moz-extension://[0-9a-f-]+|null)$")
+
+
+def origin_ok(origin: str | None) -> bool:
+    """Only the app page itself or a browser extension may change the login (blocks other websites)."""
+    return origin is None or bool(LOCAL_ORIGIN.match(origin))
+
+
+def _b(x):
+    return "TRUE" if x else "FALSE"
+
+
+def save_cookie_list(cookies: list[dict], source: str) -> int:
+    lines = ["# Netscape HTTP Cookie File", "# Written by UHYTD — keep this file private", ""]
+    n = 0
+    for c in cookies:
+        dom, name = str(c.get("domain", "")), str(c.get("name", ""))
+        if not dom or not name or "youtube.com" not in dom:
+            continue
+        if any(ch in s for s in (dom, name, str(c.get("value", "")), str(c.get("path", "/"))) for ch in "\t\r\n"):
+            continue
+        sub = not c.get("hostOnly", False)
+        if sub and not dom.startswith("."):
+            dom = "." + dom
+        prefix = "#HttpOnly_" if c.get("httpOnly") else ""
+        lines.append("\t".join([prefix + dom, _b(sub), c.get("path") or "/", _b(c.get("secure")),
+                                str(int(c.get("expires") or 0)), name, str(c.get("value", ""))]))
+        n += 1
+    if not n:
+        raise ValueError("No YouTube cookies found — sign in to youtube.com first")
+    with open(COOKIE_FILE, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    with open(META_FILE, "w") as f:
+        json.dump({"source": source, "updated": time.time(), "count": n}, f)
+    return n
+
+
+def save_cookie_text(text: str) -> int:
+    """Validate an uploaded cookies.txt and keep only its YouTube lines."""
+    cookies = []
+    for raw in text.splitlines():
+        line = raw.strip("\r")
+        http_only = line.startswith("#HttpOnly_")
+        if http_only:
+            line = line[len("#HttpOnly_"):]
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) != 7:
+            continue
+        dom, sub, path, sec, exp, name, value = parts
+        cookies.append({"domain": dom, "hostOnly": sub.upper() != "TRUE", "path": path,
+                        "secure": sec.upper() == "TRUE", "expires": int(exp) if exp.isdigit() else 0,
+                        "name": name, "value": value, "httpOnly": http_only})
+    if not cookies:
+        raise ValueError("That doesn't look like a cookies.txt file (Netscape format)")
+    return save_cookie_list(cookies, "upload")
+
+
+def cookie_status() -> dict:
+    if not os.path.exists(COOKIE_FILE):
+        return {"connected": False}
+    meta = {}
+    try:
+        with open(META_FILE) as f:
+            meta = json.load(f)
+    except Exception:
+        meta = {"source": "file", "updated": os.path.getmtime(COOKIE_FILE)}
+    return {"connected": True, **meta}
+
+
+def remove_cookies():
+    for p in (COOKIE_FILE, META_FILE):
+        try:
+            os.remove(p)
+        except FileNotFoundError:
+            pass

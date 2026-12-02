@@ -19,7 +19,9 @@ from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
 import loop
-from ytauth import auth_opts, clean_error, COOKIE_FILE
+from fastapi import File, Request, UploadFile
+from ytauth import (auth_opts, clean_error, cookie_status, origin_ok, remove_cookies,
+                    save_cookie_list, save_cookie_text)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 HAS_FFMPEG = shutil.which("ffmpeg") is not None
@@ -41,7 +43,42 @@ def index():
 
 @app.get("/api/auth")
 def auth_status():
-    return {"cookies_file": os.path.exists(COOKIE_FILE)}
+    return cookie_status()
+
+
+class CookiesReq(BaseModel):
+    source: str = "extension"
+    cookies: list[dict]
+
+
+@app.post("/api/cookies")
+def set_cookies(req: CookiesReq, request: Request):
+    if request.headers.get("x-uhytd") != "1" or not origin_ok(request.headers.get("origin")):
+        raise HTTPException(403, "Not allowed")
+    try:
+        n = save_cookie_list(req.cookies, "extension")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "count": n}
+
+
+@app.post("/api/cookies/upload")
+def upload_cookies(request: Request, file: UploadFile = File(...)):
+    if not origin_ok(request.headers.get("origin")):
+        raise HTTPException(403, "Not allowed")
+    try:
+        n = save_cookie_text(file.file.read(2_000_000).decode("utf-8", "replace"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "count": n}
+
+
+@app.delete("/api/cookies")
+def delete_cookies(request: Request):
+    if not origin_ok(request.headers.get("origin")):
+        raise HTTPException(403, "Not allowed")
+    remove_cookies()
+    return {"ok": True}
 
 
 @app.get("/api/info")

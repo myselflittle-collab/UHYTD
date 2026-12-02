@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "UHYTD YouTube Login",
+  "version": "1.0.0",
+  "description": "Shares your YouTube sign-in with your local UHYTD app so downloads don't hit \"confirm you're not a bot\".",
+  "permissions": ["cookies", "alarms", "storage"],
+  "host_permissions": [
+    "https://*.youtube.com/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "background": { "service_worker": "background.js" },
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": { "16": "icon16.png", "32": "icon32.png", "48": "icon48.png" }
+  },
+  "icons": { "16": "icon16.png", "32": "icon32.png", "48": "icon48.png", "128": "icon128.png" }
+}

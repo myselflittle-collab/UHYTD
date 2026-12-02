@@ -21,7 +21,17 @@
   .login{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--muted);margin:-6px 0 16px}
   .login > span:first-child{color:var(--text);font-weight:600}
   .login select{background:var(--card);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:7px 9px}
-  #loginhint.ok{color:var(--ok)}
+  .login .state{font-weight:600}
+  .login .state.ok{color:var(--ok)}
+  .login .state.no{color:#ffb35c}
+  .login .upl{cursor:pointer;background:var(--chip);color:var(--text);font-weight:600;border-radius:8px;padding:7px 11px;font-size:12.5px}
+  .login .upl:hover{background:#2c3040}
+  .howto{display:none;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:-4px 0 16px;
+         font-size:13px;color:var(--muted);line-height:1.6}
+  .howto.on{display:block}
+  .howto b{color:var(--text)}
+  .howto ol{margin:6px 0 6px 20px}
+  .howto code{background:#232633;padding:1px 6px;border-radius:5px;color:var(--text)}
   .tabs{display:flex;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:5px;margin-bottom:18px;width:fit-content}
   .tab{background:transparent;color:var(--muted);padding:9px 16px;border-radius:8px}
   .tab.on{background:#262a36;color:var(--text)}
@@ -114,15 +124,28 @@
 
   <div class="login">
     <span>YouTube login</span>
-    <select id="browser">
-      <option value="">None</option>
-      <option value="firefox">Firefox (best on Windows)</option>
-      <option value="chrome">Chrome</option>
-      <option value="edge">Edge</option>
-      <option value="brave">Brave</option>
-      <option value="opera">Opera</option>
+    <span id="loginstate" class="state">checking…</span>
+    <button class="ghost sm" id="lhow">Connect</button>
+    <label class="ghost sm upl">Upload cookies.txt<input type="file" id="cfile" accept=".txt,text/plain" hidden /></label>
+    <button class="ghost sm" id="lremove" style="display:none">Remove</button>
+    <select id="browser" title="Fallback: read cookies from a browser (Firefox works best)">
+      <option value="">or read from browser…</option>
+      <option value="firefox">Firefox</option>
+      <option value="chrome">Chrome (closed)</option>
+      <option value="edge">Edge (closed)</option>
+      <option value="brave">Brave (closed)</option>
+      <option value="opera">Opera (closed)</option>
     </select>
-    <span id="loginhint">Pick the browser you're signed in to YouTube with if you see "confirm you're not a bot".</span>
+  </div>
+  <div class="howto" id="howto">
+    <b>Connect your YouTube login (one time per PC)</b>
+    <ol>
+      <li>Open <code>chrome://extensions</code> (Edge: <code>edge://extensions</code>) and turn on <b>Developer mode</b>.</li>
+      <li>Click <b>Load unpacked</b> and choose the <code>extension</code> folder inside your UHYTD folder.</li>
+      <li>Make sure you're signed in on <b>youtube.com</b>, then click the UHYTD extension icon (puzzle piece 🧩) → <b>Connect to UHYTD</b>.</li>
+    </ol>
+    It sends your YouTube sign-in <b>only to this app on your computer</b> and refreshes it every 30 minutes, so the "not a bot" error doesn't come back.
+    Using Firefox? Export cookies with any "cookies.txt" add-on and use <b>Upload cookies.txt</b>.
   </div>
 
   <div class="tabs">
@@ -271,14 +294,41 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const browserSel = $("browser");
 try { browserSel.value = localStorage.getItem("uhytd_browser") || ""; } catch {}
 browserSel.onchange = () => { try { localStorage.setItem("uhytd_browser", browserSel.value); } catch {} };
-const browser = () => browserSel.value || null;
-fetch("/api/auth").then(r => r.json()).then(d => {
-  if (d.cookies_file){
-    browserSel.disabled = true;
-    $("loginhint").textContent = "✓ Using cookies.txt (it overrides the browser choice)";
-    $("loginhint").className = "ok";
-  }
-}).catch(() => {});
+let loginConnected = false;
+const browser = () => loginConnected ? null : (browserSel.value || null);
+const ago = t => { const m = Math.round((Date.now()/1000 - t) / 60); return m < 1 ? "just now" : m < 60 ? m + " min ago" : Math.round(m/60) + " h ago"; };
+
+async function refreshLogin(){
+  try {
+    const d = await (await fetch("/api/auth")).json();
+    loginConnected = !!d.connected;
+    const st = $("loginstate");
+    if (d.connected){
+      st.className = "state ok";
+      st.textContent = `✓ Connected (${d.source === "extension" ? "extension" : d.source === "upload" ? "cookies.txt" : "file"}, ${d.updated ? "updated " + ago(d.updated) : ""})`;
+      $("lremove").style.display = ""; browserSel.style.display = "none"; $("lhow").textContent = "Help";
+    } else {
+      st.className = "state no"; st.textContent = "Not connected";
+      $("lremove").style.display = "none"; browserSel.style.display = ""; $("lhow").textContent = "Connect";
+    }
+  } catch {}
+}
+$("lhow").onclick = () => $("howto").classList.toggle("on");
+$("cfile").onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  const fd = new FormData(); fd.append("file", f);
+  const r = await fetch("/api/cookies/upload", { method:"POST", body: fd }); const d = await r.json().catch(() => ({}));
+  if (!r.ok) alert(d.detail || "Upload failed"); else $("howto").classList.remove("on");
+  e.target.value = ""; refreshLogin();
+};
+$("lremove").onclick = async () => {
+  if (!confirm("Remove the saved YouTube login from this app?")) return;
+  await fetch("/api/cookies", { method:"DELETE" }); refreshLogin();
+};
+refreshLogin();
+setInterval(refreshLogin, 30000);
+// when YouTube asks for the bot check, open the help
+const showLoginHelp = m => { if (/sign-in check|YouTube login|cookies/i.test(m || "")) { $("howto").classList.add("on"); refreshLogin(); } };
 
 /* ---------------- tabs ---------------- */
 document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
@@ -307,7 +357,7 @@ $("go").onclick = async () => {
     const d = await r.json();
     if(!r.ok) throw new Error(d.detail || "Failed");
     currentUrl = url; renderYT(d); setMsg("");
-  }catch(e){ setMsg(e.message, true); }
+  }catch(e){ setMsg(e.message, true); showLoginHelp(e.message); }
   $("go").disabled = false; $("go").textContent = "Get options";
 };
 
@@ -468,7 +518,7 @@ $("lgo").onclick = async () => {
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || "Failed");
     L.id = d.id; await pollLoop();
-  } catch (e) { lstatus(e.message, 0, true); }
+  } catch (e) { lstatus(e.message, 0, true); showLoginHelp(e.message); }
   $("lgo").disabled = false;
 };
 
@@ -497,7 +547,7 @@ async function pollLoop(){
     await sleep(500);
     const r = await fetch(`/api/loop/${L.id}/status`); const p = await r.json();
     if (!r.ok) return lstatus(p.detail, 0, true);
-    if (p.stage === "error") return lstatus(p.error, 0, true);
+    if (p.stage === "error") { showLoginHelp(p.error); return lstatus(p.error, 0, true); }
     if (p.title){
       $("ltitle").style.display = "block";
       $("ltitle").textContent = p.title + (p.yt_duration && p.scanned < p.yt_duration

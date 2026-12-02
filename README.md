@@ -4,15 +4,17 @@ Paste a YouTube link → see every available resolution (4K … 144p + audio-onl
 
 Built with a plain HTML/JS front end and a small FastAPI + [yt-dlp](https://github.com/yt-dlp/yt-dlp) server.
 
-## "Sign in to confirm you're not a bot"
-YouTube sometimes blocks downloads until it sees a signed-in user. Fix (pick one):
+## YouTube login ("Sign in to confirm you're not a bot")
+YouTube sometimes blocks downloads until it sees a signed-in user. UHYTD ships its own browser extension for this — set it up **once per PC**:
 
-1. **YouTube login** selector at the top → choose the browser you're signed in to YouTube with.
-   On Windows **Firefox** works best (Chrome/Edge lock their cookies; if you use them, close the browser fully first).
-2. Or export your YouTube cookies with a browser extension like **"Get cookies.txt LOCALLY"**, save the file as
-   `cookies.txt` next to `server.py`, and restart. It is used automatically and is git-ignored, so it never gets uploaded.
+1. Open `chrome://extensions` (Edge: `edge://extensions`, Brave: `brave://extensions`) → turn on **Developer mode**.
+2. **Load unpacked** → choose the `extension` folder inside UHYTD.
+3. Sign in on youtube.com, click the UHYTD extension icon → **Connect to UHYTD**.
 
-Also keep yt-dlp fresh: `pip install -U yt-dlp`.
+The app shows **✓ Connected**. The extension sends your youtube.com cookies **only to `localhost`** (never anywhere else) and refreshes them every 30 minutes while the browser is open, so the login never goes stale. The server refuses login changes from other websites.
+
+Firefox / no extension: export a `cookies.txt` with any cookies.txt add-on and use **Upload cookies.txt** in the app.
+The saved login (`cookies.txt`, `cookies_meta.json`) is git-ignored — it never gets uploaded. Treat it like a password.
 
 ## Download only a part
 After **Get options**, fill the **Start time** and **End time** boxes (e.g. `0:32:25.006` → `0:37:32.082`; `32:25.006` or `32m 25s 6ms` also work) and click Download on any quality.
@@ -55,6 +57,7 @@ If downloads stop working after a YouTube change: `pip install -U yt-dlp`.
 - `index.html` – the UI
 - `server.py` – YouTube API: `/api/info`, `/api/prepare`, `/api/progress/{job}`, `/api/file/{job}`
 - `ytauth.py` – YouTube login (cookies) + readable error messages
+- `extension/` – UHYTD YouTube Login browser extension (Chrome / Edge / Brave)
 - `loop.py` – Loop Finder: `/api/loop/upload`, `/status`, `/analyze`, `/matches`, `/extract`
 - `requirements.txt`
 
