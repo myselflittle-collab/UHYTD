@@ -563,7 +563,7 @@ async function pollLoop(){
     }
     lstatus(p.stage === "comparing" ? "Comparing every frame with every other frame…" :
             p.stage === "reading" ? `Scanning frames ${Math.round(p.percent)}%` :
-            p.stage === "downloading" ? `Downloading a 360p copy to analyze — ${Math.round(p.percent || 0)}%` +
+            p.stage === "downloading" ? `Downloading a 360p copy to analyze${p.percent ? " — " + Math.round(p.percent) + "%" : "…"}` +
               (p.dl_time ? ` (${fmtTime(Math.floor(p.dl_time)) || "0:00"} of ${fmtTime(Math.round(p.scanned || 0))})` : "") +
               (p.dl_bytes ? ` • ${fmtSize(p.dl_bytes)}` : "") :
             "Starting…", p.stage === "downloading" ? p.percent * 0.5 : p.percent);
