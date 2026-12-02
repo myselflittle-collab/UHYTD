@@ -18,6 +18,10 @@
        display:grid;place-items:center}
   h1 span.logo:after{content:"";border-left:11px solid #fff;border-top:7px solid transparent;border-bottom:7px solid transparent;margin-left:3px}
   .sub{color:var(--muted);margin:6px 0 20px}
+  .login{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--muted);margin:-6px 0 16px}
+  .login > span:first-child{color:var(--text);font-weight:600}
+  .login select{background:var(--card);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:7px 9px}
+  #loginhint.ok{color:var(--ok)}
   .tabs{display:flex;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:5px;margin-bottom:18px;width:fit-content}
   .tab{background:transparent;color:var(--muted);padding:9px 16px;border-radius:8px}
   .tab.on{background:#262a36;color:var(--text)}
@@ -107,6 +111,19 @@
 <div class="wrap">
   <h1><span class="logo"></span>UHYTD</h1>
   <p class="sub">Download YouTube videos in any quality, or find and cut the perfect loop from your own video.</p>
+
+  <div class="login">
+    <span>YouTube login</span>
+    <select id="browser">
+      <option value="">None</option>
+      <option value="firefox">Firefox (best on Windows)</option>
+      <option value="chrome">Chrome</option>
+      <option value="edge">Edge</option>
+      <option value="brave">Brave</option>
+      <option value="opera">Opera</option>
+    </select>
+    <span id="loginhint">Pick the browser you're signed in to YouTube with if you see "confirm you're not a bot".</span>
+  </div>
 
   <div class="tabs">
     <button class="tab on" data-p="yt">YouTube Download</button>
@@ -250,6 +267,19 @@
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+/* ---------------- YouTube login ---------------- */
+const browserSel = $("browser");
+try { browserSel.value = localStorage.getItem("uhytd_browser") || ""; } catch {}
+browserSel.onchange = () => { try { localStorage.setItem("uhytd_browser", browserSel.value); } catch {} };
+const browser = () => browserSel.value || null;
+fetch("/api/auth").then(r => r.json()).then(d => {
+  if (d.cookies_file){
+    browserSel.disabled = true;
+    $("loginhint").textContent = "✓ Using cookies.txt (it overrides the browser choice)";
+    $("loginhint").className = "ok";
+  }
+}).catch(() => {});
+
 /* ---------------- tabs ---------------- */
 document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
   document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x === t));
@@ -273,7 +303,7 @@ $("go").onclick = async () => {
   $("go").disabled = true; $("go").innerHTML = '<span class="spin"></span>';
   $("video").style.display = "none"; setMsg("Reading video info…");
   try{
-    const r = await fetch("/api/info?url=" + encodeURIComponent(url));
+    const r = await fetch("/api/info?url=" + encodeURIComponent(url) + (browser() ? "&browser=" + browser() : ""));
     const d = await r.json();
     if(!r.ok) throw new Error(d.detail || "Failed");
     currentUrl = url; renderYT(d); setMsg("");
@@ -376,7 +406,7 @@ async function downloadYT(row){
   row.dataset.busy = "1"; btn.disabled = true; btn.innerHTML = '<span class="spin"></span>'; bar.style.display = "block"; fill.style.width = "0";
   try{
     const r = await fetch("/api/prepare", { method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({ url: currentUrl, quality: row.dataset.q, start: clip.start, end: clip.end }) });
+      body: JSON.stringify({ url: currentUrl, quality: row.dataset.q, start: clip.start, end: clip.end, browser: browser() }) });
     const { job, detail } = await r.json();
     if(!r.ok) throw new Error(detail || "Failed");
     while(true){
@@ -434,7 +464,7 @@ $("lgo").onclick = async () => {
   lstatus("Reading video info…", 0);
   try {
     const r = await fetch("/api/loop/from_url", { method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({ url, scan_min: +$("lscan").value || null }) });
+      body: JSON.stringify({ url, scan_min: +$("lscan").value || null, browser: browser() }) });
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || "Failed");
     L.id = d.id; await pollLoop();

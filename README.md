@@ -4,6 +4,16 @@ Paste a YouTube link → see every available resolution (4K … 144p + audio-onl
 
 Built with a plain HTML/JS front end and a small FastAPI + [yt-dlp](https://github.com/yt-dlp/yt-dlp) server.
 
+## "Sign in to confirm you're not a bot"
+YouTube sometimes blocks downloads until it sees a signed-in user. Fix (pick one):
+
+1. **YouTube login** selector at the top → choose the browser you're signed in to YouTube with.
+   On Windows **Firefox** works best (Chrome/Edge lock their cookies; if you use them, close the browser fully first).
+2. Or export your YouTube cookies with a browser extension like **"Get cookies.txt LOCALLY"**, save the file as
+   `cookies.txt` next to `server.py`, and restart. It is used automatically and is git-ignored, so it never gets uploaded.
+
+Also keep yt-dlp fresh: `pip install -U yt-dlp`.
+
 ## Download only a part
 After **Get options**, fill the **Start time** and **End time** boxes (e.g. `0:32:25.006` → `0:37:32.082`; `32:25.006` or `32m 25s 6ms` also work) and click Download on any quality.
 Only that section is fetched from YouTube — not the whole video — and the cuts are re-encoded so they land on the exact frame (accuracy = 1 frame, e.g. 33 ms at 30 fps). Leave one box empty to go from the beginning / to the end. Needs ffmpeg.
@@ -44,6 +54,7 @@ If downloads stop working after a YouTube change: `pip install -U yt-dlp`.
 ## Files
 - `index.html` – the UI
 - `server.py` – YouTube API: `/api/info`, `/api/prepare`, `/api/progress/{job}`, `/api/file/{job}`
+- `ytauth.py` – YouTube login (cookies) + readable error messages
 - `loop.py` – Loop Finder: `/api/loop/upload`, `/status`, `/analyze`, `/matches`, `/extract`
 - `requirements.txt`
 

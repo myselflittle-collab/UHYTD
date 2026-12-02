@@ -19,6 +19,7 @@ from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
 import loop
+from ytauth import auth_opts, clean_error, COOKIE_FILE
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 HAS_FFMPEG = shutil.which("ffmpeg") is not None
@@ -38,13 +39,19 @@ def index():
     return FileResponse(os.path.join(BASE_DIR, "index.html"))
 
 
+@app.get("/api/auth")
+def auth_status():
+    return {"cookies_file": os.path.exists(COOKIE_FILE)}
+
+
 @app.get("/api/info")
-def info(url: str):
+def info(url: str, browser: str | None = None):
     try:
-        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True}) as ydl:
+        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True,
+                            **auth_opts(browser)}) as ydl:
             data = ydl.extract_info(url, download=False)
     except Exception as e:
-        raise HTTPException(400, f"Could not read this link: {e}")
+        raise HTTPException(400, clean_error(e))
 
     formats = data.get("formats") or []
     best_audio = max(
@@ -86,6 +93,7 @@ class PrepareReq(BaseModel):
     quality: str  # e.g. "1080" or "audio"
     start: float | None = None  # seconds (optional clip start)
     end: float | None = None    # seconds (optional clip end)
+    browser: str | None = None  # browser to borrow YouTube cookies from
 
 
 def fmt_ts(t: float) -> str:
@@ -94,7 +102,7 @@ def fmt_ts(t: float) -> str:
     return (f"{int(h)}h" if h else "") + f"{int(m):02d}m{sec:06.3f}s"
 
 
-def run_job(job_id: str, url: str, quality: str, start=None, end=None):
+def run_job(job_id: str, url: str, quality: str, start=None, end=None, browser=None):
     job = JOBS[job_id]
     tmp = tempfile.mkdtemp(prefix="ytdl_")
     job["dir"] = tmp
@@ -116,6 +124,7 @@ def run_job(job_id: str, url: str, quality: str, start=None, end=None):
         "noplaylist": True,
         "outtmpl": os.path.join(tmp, "%(title)s.%(ext)s"),
         "progress_hooks": [hook],
+        **auth_opts(browser),
     }
     if quality == "audio":
         opts["format"] = "bestaudio[ext=m4a]/bestaudio"
@@ -155,7 +164,7 @@ def run_job(job_id: str, url: str, quality: str, start=None, end=None):
         job.update(stage="ready", percent=100, path=path,
                    filename=f"{safe_name(data.get('title', 'video'))} [{label}]{ext}")
     except Exception as e:
-        job.update(stage="error", error=str(e))
+        job.update(stage="error", error=clean_error(e))
 
 
 @app.post("/api/prepare")
@@ -171,7 +180,7 @@ def prepare(req: PrepareReq):
             raise HTTPException(400, "End time must be after start time")
     job_id = uuid.uuid4().hex
     JOBS[job_id] = {"stage": "starting", "percent": 0, "speed": None}
-    threading.Thread(target=run_job, args=(job_id, req.url, req.quality, req.start, req.end), daemon=True).start()
+    threading.Thread(target=run_job, args=(job_id, req.url, req.quality, req.start, req.end, req.browser), daemon=True).start()
     return {"job": job_id}
 
 

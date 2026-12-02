@@ -24,6 +24,8 @@ import uuid
 
 import numpy as np
 import yt_dlp
+
+from ytauth import auth_opts, clean_error
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -249,7 +251,7 @@ def _yt_download(sess: dict):
             if tot:
                 sess["percent"] = round(done * 100 / tot, 1)
 
-    base = {"quiet": True, "no_warnings": True, "noplaylist": True}
+    base = {"quiet": True, "no_warnings": True, "noplaylist": True, **auth_opts(sess.get("browser"))}
     with yt_dlp.YoutubeDL(base) as ydl:
         data = ydl.extract_info(url, download=False)
     dur = float(data.get("duration") or 0)
@@ -344,7 +346,7 @@ def _job(sid: str):
         sess["result"] = compute_result(sess, sess["tol"])
         sess.update(stage="done", percent=100)
     except Exception as ex:
-        sess.update(stage="error", error=str(ex))
+        sess.update(stage="error", error=clean_error(ex))
 
 
 def _sweep():
@@ -389,6 +391,7 @@ def upload(file: UploadFile = File(...)):
 class UrlReq(BaseModel):
     url: str
     scan_min: float | None = None   # only scan the first N minutes (long videos)
+    browser: str | None = None
 
 
 @router.post("/api/loop/from_url")
@@ -396,7 +399,7 @@ def from_url(req: UrlReq):
     if not req.url.strip():
         raise HTTPException(400, "Paste a YouTube link")
     scan = req.scan_min if req.scan_min and req.scan_min > 0 else None
-    sid, _ = _new_session(source="url", url=req.url.strip(), scan_min=scan, name="video")
+    sid, _ = _new_session(source="url", url=req.url.strip(), scan_min=scan, name="video", browser=req.browser)
     threading.Thread(target=_job, args=(sid,), daemon=True).start()
     return {"id": sid}
 
@@ -501,7 +504,7 @@ def _hq_job(jid, sess, a, b, quality, audio, repeat):
                 "merge_output_format": "mp4",
                 "outtmpl": os.path.join(out, "section.%(ext)s"),
                 "download_ranges": yt_dlp.utils.download_range_func(None, [(t0, B + pad)]),
-                "force_keyframes_at_cuts": True, "progress_hooks": [hook]}
+                "force_keyframes_at_cuts": True, "progress_hooks": [hook], **auth_opts(sess.get("browser"))}
         job["stage"] = "downloading"
         with yt_dlp.YoutubeDL(opts) as ydl:
             ydl.download([sess["url"]])
@@ -538,7 +541,7 @@ def _hq_job(jid, sess, a, b, quality, audio, repeat):
                    filename=f"{sess['name'][:80]}_loop_{A:.2f}-{B:.2f}s_{h}p"
                             + (f"_x{repeat}" if repeat > 1 else "") + ".mp4")
     except Exception as ex:
-        job.update(stage="error", error=str(ex))
+        job.update(stage="error", error=clean_error(ex))
 
 
 class ExtractReq(BaseModel):
