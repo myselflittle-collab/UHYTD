@@ -20,6 +20,9 @@ if exist "%CHROME%" (
   start "" cmd /c "timeout /t 3 >nul & start "" http://localhost:8000"
 )
 
-rem 4) run the server (close this window to stop UHYTD)
+rem 4) stop an older UHYTD that may still be running on port 8000
+for /f "tokens=5" %%p in ('netstat -ano ^| findstr ":8000 " ^| findstr LISTENING') do taskkill /F /PID %%p >nul 2>nul
+
+rem 5) run the server (close this window to stop UHYTD)
 python server.py
 pause
