@@ -221,6 +221,9 @@
           </div>
           <div class="tf"><label>&nbsp;</label><button class="ghost" id="cclear" style="padding:10px 14px">Clear</button></div>
         </div>
+        <label style="display:flex;align-items:center;gap:7px;margin-top:10px;font-size:13px;color:var(--muted);cursor:pointer"
+               title="Normal players (Chrome, VLC, Windows Media Player) already start exactly at your time. Tick this only if a video editor shows a few extra frames at the start.">
+          <input type="checkbox" id="cexact" /> Exact cut for video editors (re-encodes the part, slower)</label>
         <div id="clipsum">Leave both empty to download the whole video. Only the selected part is downloaded, not the full video.</div>
       </div>
       <div class="list" id="list"></div>
@@ -464,7 +467,7 @@ async function downloadYT(row){
   row.dataset.busy = "1"; btn.disabled = true; btn.innerHTML = '<span class="spin"></span>'; bar.style.display = "block"; fill.style.width = "0";
   try{
     const r = await fetch("/api/prepare", { method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({ url: currentUrl, quality: row.dataset.q, start: clip.start, end: clip.end, browser: browser() }) });
+      body: JSON.stringify({ url: currentUrl, quality: row.dataset.q, start: clip.start, end: clip.end, browser: browser(), exact: $("cexact").checked }) });
     const { job, detail } = await r.json();
     if(!r.ok) throw new Error(detail || "Failed");
     while(true){

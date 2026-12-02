@@ -180,3 +180,32 @@ def video_fmt(h: int) -> str:
     for cmp in (f"height={h}", f"height<={h}"):
         out += [f"bv*[{cmp}][vcodec^=avc1]", f"bv*[{cmp}][vcodec^=vp09]", f"bv*[{cmp}][vcodec^=vp9]", f"bv*[{cmp}]"]
     return "/".join(out)
+
+
+# ---------------------------------------------------------------- fastest working H.264 encoder
+_ENC = None
+
+
+def h264_args() -> list[str]:
+    """Use the graphics card's H.264 encoder if it works on this PC (much faster), else x264 veryfast."""
+    global _ENC
+    if _ENC is not None:
+        return _ENC
+    import subprocess
+    candidates = [
+        ["-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "19", "-b:v", "0"],   # NVIDIA
+        ["-c:v", "h264_qsv", "-global_quality", "20"],                                      # Intel
+        ["-c:v", "h264_amf", "-quality", "balanced", "-rc", "cqp", "-qp_i", "19", "-qp_p", "21"],  # AMD
+    ]
+    for args in candidates:
+        try:
+            r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30",
+                                "-frames:v", "10", *args, "-pix_fmt", "yuv420p", "-f", "null", "-"],
+                               capture_output=True, timeout=20)
+            if r.returncode == 0:
+                _ENC = args
+                return _ENC
+        except Exception:
+            pass
+    _ENC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18"]
+    return _ENC

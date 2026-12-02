@@ -10,6 +10,7 @@ import re
 import shutil
 import tempfile
 import threading
+import time
 import uuid
 
 import uvicorn
@@ -22,7 +23,7 @@ from starlette.background import BackgroundTask
 
 import loop
 from fastapi import File, Request, UploadFile
-from ytauth import (video_fmt, run_ytdlp, auth_opts, clean_error, cookie_status, origin_ok, remove_cookies,
+from ytauth import (h264_args, video_fmt, run_ytdlp, auth_opts, clean_error, cookie_status, origin_ok, remove_cookies,
                     save_cookie_list, save_cookie_text)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -61,7 +62,7 @@ def diag():
     except Exception:
         ejs = False
     return {"yt_dlp": yt_dlp.version.__version__, "deno": ytauth.DENO, "ejs": ejs,
-            "ffmpeg": HAS_FFMPEG, "ffmpeg_info": ffmpeg_info(), "login": cookie_status().get("connected", False)}
+            "ffmpeg": HAS_FFMPEG, "ffmpeg_info": ffmpeg_info(), "encoder": h264_args()[1], "login": cookie_status().get("connected", False)}
 
 
 def ffmpeg_info():
@@ -249,6 +250,7 @@ class PrepareReq(BaseModel):
     start: float | None = None  # seconds (optional clip start)
     end: float | None = None    # seconds (optional clip end)
     browser: str | None = None  # browser to borrow YouTube cookies from
+    exact: bool = False         # re-encode the part so the cut is exact even in video editors (slower)
 
 
 def fmt_ts(t: float) -> str:
@@ -257,7 +259,7 @@ def fmt_ts(t: float) -> str:
     return (f"{int(h)}h" if h else "") + f"{int(m):02d}m{sec:06.3f}s"
 
 
-def run_job(job_id: str, url: str, quality: str, start=None, end=None, browser=None):
+def run_job(job_id: str, url: str, quality: str, start=None, end=None, browser=None, exact=False):
     job = JOBS[job_id]
     tmp = tempfile.mkdtemp(prefix="ytdl_")
     job["dir"] = tmp
@@ -299,8 +301,23 @@ def run_job(job_id: str, url: str, quality: str, start=None, end=None, browser=N
         a = max(0.0, start or 0.0)
         b = end if end is not None else float("inf")
         opts["download_ranges"] = yt_dlp.utils.download_range_func(None, [(a, b)])
-        opts["force_keyframes_at_cuts"] = True
+        if exact:   # re-encode the part (graphics card if available) so every editor sees the exact cut
+            opts["force_keyframes_at_cuts"] = True
+            opts["external_downloader_args"] = {"ffmpeg_o": [*h264_args(), "-c:a", "aac", "-b:a", "192k"]}
+        # else: fast copy at full internet speed; players start exactly at the chosen time
         job["clip"] = True
+
+        def watch():   # the part downloader reports no progress itself: watch the file grow
+            while job.get("stage") not in ("ready", "error"):
+                time.sleep(1)
+                try:
+                    n = sum(os.path.getsize(os.path.join(tmp, f)) for f in os.listdir(tmp))
+                    if n:
+                        job["downloaded"] = n
+                        job["stage"] = "downloading" if job.get("stage") == "starting" else job["stage"]
+                except Exception:
+                    pass
+        threading.Thread(target=watch, daemon=True).start()
 
     try:
         data = run_ytdlp(opts, lambda y: y.extract_info(url, download=True))
@@ -333,7 +350,7 @@ def prepare(req: PrepareReq):
             raise HTTPException(400, "End time must be after start time")
     job_id = uuid.uuid4().hex
     JOBS[job_id] = {"stage": "starting", "percent": 0, "speed": None}
-    threading.Thread(target=run_job, args=(job_id, req.url, req.quality, req.start, req.end, req.browser), daemon=True).start()
+    threading.Thread(target=run_job, args=(job_id, req.url, req.quality, req.start, req.end, req.browser, req.exact), daemon=True).start()
     return {"job": job_id}
 
 

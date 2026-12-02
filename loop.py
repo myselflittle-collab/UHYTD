@@ -25,7 +25,7 @@ import uuid
 import numpy as np
 import yt_dlp
 
-from ytauth import auth_opts, clean_error, run_ytdlp, video_fmt
+from ytauth import auth_opts, clean_error, run_ytdlp, video_fmt, h264_args
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -448,8 +448,7 @@ def cut_frames(src, fps, a, n, audio, repeat, out_dir) -> str:
         cmd += ["-ss", f"{(a - 0.5) / fps:.6f}"]
     cmd += ["-i", src, "-frames:v", str(n),
             "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "17",
-            "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
+            *h264_args(), "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
     cmd += (["-t", f"{n / fps:.6f}", "-c:a", "aac", "-b:a", "192k"] if audio else ["-an"])
     r = subprocess.run(cmd + [once], capture_output=True, text=True)
     if r.returncode or not os.path.exists(once):
@@ -500,7 +499,7 @@ def _hq_job(jid, sess, a, b, quality, audio, repeat):
                 "merge_output_format": "mp4",
                 "outtmpl": os.path.join(out, "section.%(ext)s"),
                 "download_ranges": yt_dlp.utils.download_range_func(None, [(t0, B + pad)]),
-                "force_keyframes_at_cuts": True, "progress_hooks": [hook], **auth_opts(sess.get("browser"))}
+                "progress_hooks": [hook], **auth_opts(sess.get("browser"))}   # plain copy = full speed
         job["stage"] = "downloading"
         run_ytdlp(opts, lambda y: y.download([sess["url"]]))
         sec = [os.path.join(out, f) for f in os.listdir(out) if f.startswith("section.")
