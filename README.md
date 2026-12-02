@@ -9,7 +9,10 @@ After **Get options**, fill the **Start time** and **End time** boxes (e.g. `0:3
 Only that section is fetched from YouTube — not the whole video — and the cuts are re-encoded so they land on the exact frame (accuracy = 1 frame, e.g. 33 ms at 30 fps). Leave one box empty to go from the beginning / to the end. Needs ffmpeg.
 
 ## Loop Finder
-Upload any video (or GIF) in the **Loop Finder** tab:
+Paste a **YouTube link** (or drop your own video/GIF) in the **Loop Finder** tab:
+
+- For YouTube, a small 360p copy is downloaded just for analysis (long videos: only the first *N* minutes — "Scan first" box).
+- **Extract loop** in any quality (4K/1080p/…): only the loop section is downloaded from YouTube, then each frame is matched against the analysis copy so the cut lands on the exact loop frames, even if the HD stream has a different frame rate.
 
 - Finds frames that repeat and marks the **exact loop start and end frame** (frame-accurate, refined at native fps).
 - Timeline shows how similar every moment is to the selected frame; yellow markers = the same frame found elsewhere.

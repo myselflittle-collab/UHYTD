@@ -95,6 +95,10 @@
   .tf .hint.err{color:#ff7b7b}
   #clipsum{font-size:13px;margin-top:8px;color:var(--muted)}
   #clipsum b{color:var(--ok)}
+  .scanl{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:13px;white-space:nowrap}
+  .scanl input{width:56px;background:#12141a;border:1px solid var(--line);color:var(--text);border-radius:8px;padding:7px}
+  .or{text-align:center;color:var(--muted);font-size:13px;margin:14px 0}
+  #lqual{background:#12141a;border:1px solid var(--line);color:var(--text);border-radius:8px;padding:7px}
   @media(max-width:600px){.clipbox{grid-template-columns:1fr 1fr}}
   @media(max-width:600px){.head{flex-direction:column}.head img{width:100%}.grid{grid-template-columns:1fr}}
 </style>
@@ -149,16 +153,24 @@
 
   <!-- ===================== LOOP FINDER ===================== -->
   <section class="panel" id="p-lf">
+    <div class="search">
+      <input id="lurl" placeholder="Paste a YouTube link to find its loop…" autocomplete="off" />
+      <label class="scanl" title="Long videos: only scan the beginning (loops repeat, so a few minutes is enough)">Scan first
+        <input id="lscan" type="number" min="1" value="10" /> min</label>
+      <button id="lgo">Find loop</button>
+    </div>
+    <div class="or">or use a video from your computer</div>
     <label class="drop" id="drop">
       <input type="file" id="lfile" accept="video/*,.gif" hidden />
       <div style="font-size:30px;margin-bottom:6px">⟲</div>
       <b>Drop a video here</b> or click to choose<br/>
-      <span style="font-size:13px">It will find frames that repeat, mark the exact loop start and end, and let you extract just the loop.</span>
+      <span style="font-size:13px">Works with YouTube links (above) or your own files. It finds frames that repeat, mark the exact loop start and end, and let you extract just the loop.</span>
     </label>
 
     <div class="card" id="lcard" style="display:none">
       <video id="lvid" controls playsinline></video>
       <div class="pad">
+        <div id="ltitle" style="font-weight:700;margin-bottom:8px;display:none"></div>
         <div class="status" id="lstat"><span id="lstxt">Uploading…</span><div class="bar"><i id="lsbar"></i></div></div>
         <div id="lres" style="display:none">
           <div class="summary" id="lsum"></div>
@@ -221,6 +233,7 @@
         <div class="pad sec">
           <h3>Extract loop</h3>
           <div class="ctrl">
+            <label id="lqwrap" style="display:none">Quality <select id="lqual"></select></label>
             <label>Repeat <input type="number" id="rep" value="1" min="1" max="100" /> ×</label>
             <label><input type="checkbox" id="aud" /> Include audio</label>
             <button id="ext">⬇ Extract loop</button>
@@ -404,13 +417,37 @@ function lstatus(t, pct, err=false){
   $("lsbar").style.width = (pct ?? 0) + "%"; $("lsbar").parentElement.style.display = err ? "none" : "block";
 }
 
-function startLoop(file){
+function resetLoopUI(){
   stopPreview();
+  $("lcard").style.display = "block"; $("lres").style.display = "none"; $("lmore").style.display = "none";
+  $("chips").innerHTML = ""; $("mlabel").textContent = ""; $("exmsg").textContent = "";
+  $("ltitle").style.display = "none"; $("lqwrap").style.display = "none";
+}
+$("lurl").addEventListener("keydown", e => { if (e.key === "Enter") $("lgo").click(); });
+$("lgo").onclick = async () => {
+  const url = $("lurl").value.trim();
+  if (!/^https?:\/\//.test(url)) { resetLoopUI(); return lstatus("Please paste a valid YouTube link.", 0, true); }
+  resetLoopUI(); L.src = "url";
+  if (L.url) { URL.revokeObjectURL(L.url); L.url = null; }
+  vid.removeAttribute("src"); vid.load();
+  $("lgo").disabled = true;
+  lstatus("Reading video info…", 0);
+  try {
+    const r = await fetch("/api/loop/from_url", { method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({ url, scan_min: +$("lscan").value || null }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "Failed");
+    L.id = d.id; await pollLoop();
+  } catch (e) { lstatus(e.message, 0, true); }
+  $("lgo").disabled = false;
+};
+
+function startLoop(file){
+  L.src = "file";
+  resetLoopUI();
   if (L.url) URL.revokeObjectURL(L.url);
   L.url = URL.createObjectURL(file);
   vid.src = L.url; tvid.src = L.url;
-  $("lcard").style.display = "block"; $("lres").style.display = "none"; $("lmore").style.display = "none";
-  $("chips").innerHTML = ""; $("mlabel").textContent = "";
   lstatus("Uploading 0%", 0);
   const fd = new FormData(); fd.append("file", file);
   const xhr = new XMLHttpRequest();
@@ -431,11 +468,26 @@ async function pollLoop(){
     const r = await fetch(`/api/loop/${L.id}/status`); const p = await r.json();
     if (!r.ok) return lstatus(p.detail, 0, true);
     if (p.stage === "error") return lstatus(p.error, 0, true);
+    if (p.title){
+      $("ltitle").style.display = "block";
+      $("ltitle").textContent = p.title + (p.yt_duration && p.scanned < p.yt_duration
+        ? `  ·  scanning first ${fmtTime(Math.round(p.scanned))} of ${fmtTime(Math.round(p.yt_duration))}` : "");
+    }
     lstatus(p.stage === "comparing" ? "Comparing every frame with every other frame…" :
-            p.stage === "reading" ? `Scanning frames ${Math.round(p.percent)}%` : "Starting…", p.percent);
+            p.stage === "reading" ? `Scanning frames ${Math.round(p.percent)}%` :
+            p.stage === "downloading" ? `Downloading a 360p copy to analyze ${p.percent ? Math.round(p.percent) + "%" : (p.dl_bytes ? fmtSize(p.dl_bytes) : "…")}` :
+            "Starting…", p.stage === "downloading" ? p.percent * 0.5 : p.percent);
     if (p.stage === "done"){
+      if (p.source === "url"){
+        const src = `/api/loop/${L.id}/video`; vid.src = src; tvid.src = src;
+        const hs = (p.heights || []).filter(h => h >= 360);
+        $("lqual").innerHTML = hs.map(h => `<option value="${h}">${label(h)}${h === 1080 ? " (recommended)" : ""}</option>`).join("")
+          + `<option value="source">360p analysis copy (instant, no audio)</option>`;
+        if (hs.includes(1080)) $("lqual").value = "1080"; else if (hs.length) $("lqual").value = String(hs[0]);
+        $("lqwrap").style.display = "flex";
+      }
       L.fps = p.info.fps; L.dur = p.info.duration || vid.duration || 0;
-      $("aud").disabled = !p.info.has_audio;
+      $("aud").disabled = !(p.info.has_audio || p.source === "url");
       showResult(p.result); return;
     }
   }
@@ -598,9 +650,29 @@ $("prev").onclick = () => {
 $("ext").onclick = async () => {
   const btn = $("ext"); btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Cutting…';
   try {
+    const quality = L.src === "url" ? $("lqual").value : "source";
     const r = await fetch(`/api/loop/${L.id}/extract`, { method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({ start_frame: L.a, end_frame: L.b, repeat: +$("rep").value || 1, audio: $("aud").checked }) });
+      body: JSON.stringify({ start_frame: L.a, end_frame: L.b, repeat: +$("rep").value || 1, audio: $("aud").checked, quality }) });
     if (!r.ok){ const d = await r.json().catch(() => ({})); throw new Error(d.detail || "Extract failed"); }
+    if ((r.headers.get("content-type") || "").includes("application/json")){
+      const { job } = await r.json();
+      const msgs = { starting:"Starting…", downloading:"Downloading only the loop section from YouTube",
+                     processing:"Preparing section…", aligning:"Matching frames to lock the exact loop…", cutting:"Cutting the loop…" };
+      while (true){
+        await sleep(800);
+        const j = await (await fetch(`/api/loop/job/${job}`)).json();
+        if (j.stage === "error") throw new Error(j.error);
+        btn.innerHTML = '<span class="spin"></span> Working…';
+        $("exmsg").textContent = (msgs[j.stage] || j.stage) + (j.stage === "downloading" && j.dl_bytes ? " • " + fmtSize(j.dl_bytes) : "");
+        if (j.stage === "ready"){
+          const a = document.createElement("a"); a.href = `/api/loop/job/${job}/file`; a.download = j.filename;
+          document.body.appendChild(a); a.click(); a.remove();
+          $("exmsg").textContent = `✓ Saved ${j.filename} (${j.frames} frames)`;
+          break;
+        }
+      }
+      btn.disabled = false; btn.textContent = "⬇ Extract loop"; return;
+    }
     const blob = await r.blob();
     const cd = r.headers.get("content-disposition") || "";
     const m = cd.match(/filename\*=UTF-8''([^;]+)/) || cd.match(/filename="?([^";]+)"?/);

@@ -23,6 +23,7 @@ import time
 import uuid
 
 import numpy as np
+import yt_dlp
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -236,9 +237,51 @@ def compute_result(sess: dict, tol: float) -> dict:
     return out
 
 
+def _yt_download(sess: dict):
+    """Download a small (<=360p, video-only) copy of a YouTube video for analysis."""
+    url = sess["url"]
+
+    def hook(d):
+        if d["status"] == "downloading":
+            tot = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+            done = d.get("downloaded_bytes") or 0
+            sess["dl_bytes"] = done
+            if tot:
+                sess["percent"] = round(done * 100 / tot, 1)
+
+    base = {"quiet": True, "no_warnings": True, "noplaylist": True}
+    with yt_dlp.YoutubeDL(base) as ydl:
+        data = ydl.extract_info(url, download=False)
+    dur = float(data.get("duration") or 0)
+    heights = sorted({f["height"] for f in data.get("formats") or []
+                      if f.get("height") and f.get("vcodec") not in (None, "none")}, reverse=True)
+    scan = sess.get("scan_min")
+    limit = None
+    if scan and dur and scan * 60 < dur:
+        limit = scan * 60.0
+    sess.update(title=data.get("title") or "video", name=data.get("title") or "video",
+                heights=heights, yt_duration=dur, scanned=limit or dur, stage="downloading", percent=0)
+
+    opts = dict(base,
+                format="bv*[height<=360][vcodec^=avc1]/bv*[height<=360][ext=mp4]/bv*[height<=360]/"
+                       "b[height<=360]/wv*/w/b",
+                outtmpl=os.path.join(sess["dir"], "analysis.%(ext)s"),
+                progress_hooks=[hook])
+    if limit:
+        opts["download_ranges"] = yt_dlp.utils.download_range_func(None, [(0, limit)])
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        ydl.process_ie_result(data, download=True)
+    files = [f for f in os.listdir(sess["dir"]) if f.startswith("analysis.") and not f.endswith((".part", ".ytdl"))]
+    if not files:
+        raise RuntimeError("Could not download the video for analysis")
+    sess["path"] = os.path.join(sess["dir"], files[0])
+
+
 def _job(sid: str):
     sess = SESSIONS[sid]
     try:
+        if sess.get("source") == "url":
+            _yt_download(sess)
         info = probe(sess["path"])
         sess["info"] = info
         fps, dur = info["fps"], info["duration"]
@@ -246,7 +289,7 @@ def _job(sid: str):
         if dur and dur * fa > MAX_FRAMES:
             fa = MAX_FRAMES / dur
         native = abs(fa - fps) < 1e-6
-        sess.update(stage="reading", fa=fa, native=native)
+        sess.update(stage="reading", percent=0, fa=fa, native=native)
         F = read_frames(sess["path"], fps=None if native else fa,
                         cb=lambda p: sess.update(percent=round(min(p, 1) * 90, 1)),
                         expected=int(dur * fa) if dur else 0)
@@ -275,24 +318,44 @@ def _sweep():
 def _get(sid: str) -> dict:
     s = SESSIONS.get(sid)
     if not s:
-        raise HTTPException(404, "Session expired — please upload the video again")
+        raise HTTPException(404, "Session expired — please load the video again")
     return s
+
+
+def _new_session(**kw) -> tuple[str, dict]:
+    if not HAS_FFMPEG:
+        raise HTTPException(400, "Loop Finder needs ffmpeg. Install it (winget install ffmpeg) and restart the server.")
+    _sweep()
+    sid = uuid.uuid4().hex
+    sess = {"dir": tempfile.mkdtemp(prefix="loop_"), "stage": "queued", "percent": 0,
+            "created": time.time(), "tol": DEFAULT_TOL, **kw}
+    SESSIONS[sid] = sess
+    return sid, sess
 
 
 # ---------------------------------------------------------------- API
 @router.post("/api/loop/upload")
 def upload(file: UploadFile = File(...)):
-    if not HAS_FFMPEG:
-        raise HTTPException(400, "Loop Finder needs ffmpeg. Install it (winget install ffmpeg) and restart the server.")
-    _sweep()
-    sid = uuid.uuid4().hex
-    d = tempfile.mkdtemp(prefix="loop_")
     name = file.filename or "video.mp4"
-    path = os.path.join(d, "input" + (os.path.splitext(name)[1][:8] or ".mp4"))
-    with open(path, "wb") as f:
+    sid, sess = _new_session(source="file", name=os.path.splitext(name)[0])
+    sess["path"] = os.path.join(sess["dir"], "input" + (os.path.splitext(name)[1][:8] or ".mp4"))
+    with open(sess["path"], "wb") as f:
         shutil.copyfileobj(file.file, f, 1 << 20)
-    SESSIONS[sid] = {"dir": d, "path": path, "name": os.path.splitext(name)[0],
-                     "stage": "queued", "percent": 0, "created": time.time(), "tol": DEFAULT_TOL}
+    threading.Thread(target=_job, args=(sid,), daemon=True).start()
+    return {"id": sid}
+
+
+class UrlReq(BaseModel):
+    url: str
+    scan_min: float | None = None   # only scan the first N minutes (long videos)
+
+
+@router.post("/api/loop/from_url")
+def from_url(req: UrlReq):
+    if not req.url.strip():
+        raise HTTPException(400, "Paste a YouTube link")
+    scan = req.scan_min if req.scan_min and req.scan_min > 0 else None
+    sid, _ = _new_session(source="url", url=req.url.strip(), scan_min=scan, name="video")
     threading.Thread(target=_job, args=(sid,), daemon=True).start()
     return {"id": sid}
 
@@ -300,7 +363,17 @@ def upload(file: UploadFile = File(...)):
 @router.get("/api/loop/{sid}/status")
 def status(sid: str):
     s = _get(sid)
-    return {k: s.get(k) for k in ("stage", "percent", "error", "info", "result")}
+    out = {k: s.get(k) for k in ("stage", "percent", "error", "info", "result", "source",
+                                 "title", "heights", "yt_duration", "scanned", "dl_bytes")}
+    return out
+
+
+@router.get("/api/loop/{sid}/video")
+def video(sid: str):
+    s = _get(sid)
+    if not s.get("path") or not os.path.exists(s["path"]):
+        raise HTTPException(404, "Video not ready")
+    return FileResponse(s["path"])
 
 
 @router.get("/api/loop/{sid}/analyze")
@@ -326,11 +399,113 @@ def matches(sid: str, t: float, tol: float | None = None):
             "curve": pooled_curve(s["Dm"][k])}
 
 
+# ---------------------------------------------------------------- extraction
+def cut_frames(src, fps, a, n, audio, repeat, out_dir) -> str:
+    """Frame-exact cut of n frames starting at frame a (CFR source), optional repeat."""
+    once = os.path.join(out_dir, "once.mp4")
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y"]
+    if a > 0:
+        cmd += ["-ss", f"{(a - 0.5) / fps:.6f}"]
+    cmd += ["-i", src, "-frames:v", str(n),
+            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "17",
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
+    cmd += (["-t", f"{n / fps:.6f}", "-c:a", "aac", "-b:a", "192k"] if audio else ["-an"])
+    r = subprocess.run(cmd + [once], capture_output=True, text=True)
+    if r.returncode or not os.path.exists(once):
+        raise RuntimeError("ffmpeg failed: " + r.stderr[-300:])
+    if repeat <= 1:
+        return once
+    final = os.path.join(out_dir, "looped.mp4")
+    r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-stream_loop", str(repeat - 1),
+                        "-i", once, "-c", "copy", "-movflags", "+faststart", final],
+                       capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError("ffmpeg failed: " + r.stderr[-300:])
+    return final
+
+
+def _has_audio(path):
+    try:
+        return probe(path)["has_audio"]
+    except Exception:
+        return False
+
+
+EXJOBS: dict[str, dict] = {}
+
+
+def _hq_job(jid, sess, a, b, quality, audio, repeat):
+    """Download only the loop section from YouTube in high quality, then align & cut it exactly."""
+    job = EXJOBS[jid]
+    out = tempfile.mkdtemp(prefix="loopx_")
+    job["dir"] = out
+    try:
+        fps_an = sess["info"]["fps"]
+        A, B = a / fps_an, b / fps_an
+        pad = 1.0
+        t0 = max(0.0, A - pad)
+
+        def hook(d):
+            if d["status"] == "downloading":
+                job["stage"] = "downloading"
+                job["dl_bytes"] = d.get("downloaded_bytes")
+            elif d["status"] == "finished":
+                job["stage"] = "processing"
+
+        h = int(quality)
+        vfmt = f"bv*[height={h}][ext=mp4]/bv*[height={h}]/bv*[height<={h}]"
+        fmt = f"{vfmt}+ba[ext=m4a]/{vfmt}+ba/b[height<={h}]/b" if audio else f"{vfmt}/b[height<={h}]/b"
+        opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "format": fmt,
+                "merge_output_format": "mp4",
+                "outtmpl": os.path.join(out, "section.%(ext)s"),
+                "download_ranges": yt_dlp.utils.download_range_func(None, [(t0, B + pad)]),
+                "force_keyframes_at_cuts": True, "progress_hooks": [hook]}
+        job["stage"] = "downloading"
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.download([sess["url"]])
+        sec = [os.path.join(out, f) for f in os.listdir(out) if f.startswith("section.")
+               and not f.endswith((".part", ".ytdl"))]
+        if not sec:
+            raise RuntimeError("Section download failed")
+        sec = max(sec, key=os.path.getsize)
+
+        job["stage"] = "aligning"
+        hq = probe(sec)
+        fps = hq["fps"]
+        H = read_frames(sec)                          # fingerprints of every frame in the section
+        if len(H) < 3:
+            raise RuntimeError("Downloaded section is empty")
+        ref = read_frames(sess["path"], seek=(a - 0.5) / fps_an if a > 0 else None, dur=1.0 / fps_an)[:1]
+        # 1) start frame: best match to the analysis start frame near the expected spot
+        exp_s = (A - t0) * fps
+        lo, hi = max(0, int(exp_s - 0.6 * fps) - 2), min(len(H), int(exp_s + 0.6 * fps) + 3)
+        d = np.sqrt(((H[lo:hi] - ref) ** 2).mean(1))
+        s_i = lo + int(np.argmin(d))
+        # 2) end frame: the frame one period later that best matches the HQ start frame (seamless)
+        exp_e = s_i + (B - A) * fps
+        w = max(3, int(0.15 * fps))
+        lo, hi = max(s_i + 1, int(exp_e) - w), min(len(H), int(exp_e) + w + 1)
+        if hi <= lo:
+            raise RuntimeError("Could not align the loop end")
+        d = np.sqrt(((H[lo:hi] - H[s_i]) ** 2).mean(1))
+        e_i = lo + int(np.argmin(d))
+
+        job["stage"] = "cutting"
+        final = cut_frames(sec, fps, s_i, e_i - s_i, audio and hq["has_audio"], repeat, out)
+        job.update(stage="ready", path=final, frames=e_i - s_i, fps=fps,
+                   filename=f"{sess['name'][:80]}_loop_{A:.2f}-{B:.2f}s_{h}p"
+                            + (f"_x{repeat}" if repeat > 1 else "") + ".mp4")
+    except Exception as ex:
+        job.update(stage="error", error=str(ex))
+
+
 class ExtractReq(BaseModel):
     start_frame: int
     end_frame: int
     repeat: int = 1
     audio: bool = False
+    quality: str = "source"     # "source" = the analysed copy / uploaded file, or a YouTube height like "1080"
 
 
 @router.post("/api/loop/{sid}/extract")
@@ -339,36 +514,45 @@ def extract(sid: str, req: ExtractReq):
     info = s.get("info") or probe(s["path"])
     fps = info["fps"]
     a, b = max(0, req.start_frame), req.end_frame
-    n = b - a
-    if n < 1:
+    if b - a < 1:
         raise HTTPException(400, "End must be after start")
     repeat = max(1, min(100, req.repeat))
+
+    if s.get("source") == "url" and req.quality.isdigit():
+        jid = uuid.uuid4().hex
+        EXJOBS[jid] = {"stage": "starting"}
+        threading.Thread(target=_hq_job, args=(jid, s, a, b, req.quality, req.audio, repeat),
+                         daemon=True).start()
+        return {"job": jid}
+
     out = tempfile.mkdtemp(prefix="loopx_")
-    once = os.path.join(out, "once.mp4")
-    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y"]
-    if a > 0:
-        cmd += ["-ss", f"{(a - 0.5) / fps:.6f}"]
-    cmd += ["-i", s["path"], "-frames:v", str(n),
-            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "17",
-            "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
-    if req.audio and info["has_audio"]:
-        cmd += ["-t", f"{n / fps:.6f}", "-c:a", "aac", "-b:a", "192k"]
-    else:
-        cmd += ["-an"]
-    r = subprocess.run(cmd + [once], capture_output=True, text=True)
-    if r.returncode or not os.path.exists(once):
+    try:
+        final = cut_frames(s["path"], fps, a, b - a, req.audio and info["has_audio"], repeat, out)
+    except Exception as ex:
         shutil.rmtree(out, ignore_errors=True)
-        raise HTTPException(500, "ffmpeg failed: " + r.stderr[-300:])
-    final = once
-    if repeat > 1:
-        final = os.path.join(out, "looped.mp4")
-        r = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-stream_loop", str(repeat - 1),
-                            "-i", once, "-c", "copy", "-movflags", "+faststart", final],
-                           capture_output=True, text=True)
-        if r.returncode:
-            shutil.rmtree(out, ignore_errors=True)
-            raise HTTPException(500, "ffmpeg failed: " + r.stderr[-300:])
-    fname = f"{s['name'][:80]}_loop_{a / fps:.2f}-{b / fps:.2f}s" + (f"_x{repeat}" if repeat > 1 else "") + ".mp4"
+        raise HTTPException(500, str(ex))
+    tag = "_360p" if s.get("source") == "url" else ""
+    fname = f"{s['name'][:80]}_loop_{a / fps:.2f}-{b / fps:.2f}s{tag}" + (f"_x{repeat}" if repeat > 1 else "") + ".mp4"
     return FileResponse(final, filename=fname, media_type="video/mp4",
                         background=BackgroundTask(lambda: shutil.rmtree(out, ignore_errors=True)))
+
+
+@router.get("/api/loop/job/{jid}")
+def job_status(jid: str):
+    j = EXJOBS.get(jid)
+    if not j:
+        raise HTTPException(404, "Unknown job")
+    return {k: j.get(k) for k in ("stage", "error", "dl_bytes", "filename", "frames", "fps")}
+
+
+@router.get("/api/loop/job/{jid}/file")
+def job_file(jid: str):
+    j = EXJOBS.get(jid)
+    if not j or j.get("stage") != "ready":
+        raise HTTPException(404, "File not ready")
+
+    def cleanup():
+        shutil.rmtree(j.get("dir", ""), ignore_errors=True)
+        EXJOBS.pop(jid, None)
+    return FileResponse(j["path"], filename=j["filename"], media_type="video/mp4",
+                        background=BackgroundTask(cleanup))
