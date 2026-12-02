@@ -63,7 +63,7 @@ def _b(x):
     return "TRUE" if x else "FALSE"
 
 
-def save_cookie_list(cookies: list[dict], source: str) -> int:
+def save_cookie_list(cookies: list[dict], source: str, email: str | None = None) -> int:
     lines = ["# Netscape HTTP Cookie File", "# Written by UHYTD — keep this file private", ""]
     n = 0
     for c in cookies:
@@ -84,7 +84,8 @@ def save_cookie_list(cookies: list[dict], source: str) -> int:
     with open(COOKIE_FILE, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
     with open(META_FILE, "w") as f:
-        json.dump({"source": source, "updated": time.time(), "count": n}, f)
+        json.dump({"source": source, "updated": time.time(), "count": n,
+                   "email": (email or "")[:200] or None}, f)
     return n
 
 

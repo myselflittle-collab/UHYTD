@@ -4,7 +4,7 @@ function show(r) {
   if (!r) return;
   const when = r.at ? " (" + new Date(r.at).toLocaleTimeString() + ")" : "";
   st.className = r.ok ? "ok" : "err";
-  st.textContent = r.ok ? `✓ Connected — YouTube login shared with UHYTD${when}` : r.error + when;
+  st.textContent = r.ok ? `✓ Logged in${r.email ? " as " + r.email : ""}${when}` : r.error + when;
 }
 
 chrome.storage.local.get(["last", "server"]).then(({ last, server }) => {

@@ -123,32 +123,6 @@
   <h1><span class="logo"></span>UHYTD</h1>
   <p class="sub">Browse and watch YouTube with your Google account, download in any quality, or find and cut the perfect loop.</p>
 
-  <div class="login">
-    <span title="Used by the downloader when YouTube asks 'confirm you're not a bot'">Download login</span>
-    <span id="loginstate" class="state">checking…</span>
-    <button class="ghost sm" id="lhow">Connect</button>
-    <label class="ghost sm upl">Upload cookies.txt<input type="file" id="cfile" accept=".txt,text/plain" hidden /></label>
-    <button class="ghost sm" id="lremove" style="display:none">Remove</button>
-    <select id="browser" title="Fallback: read cookies from a browser (Firefox works best)">
-      <option value="">or read from browser…</option>
-      <option value="firefox">Firefox</option>
-      <option value="chrome">Chrome (closed)</option>
-      <option value="edge">Edge (closed)</option>
-      <option value="brave">Brave (closed)</option>
-      <option value="opera">Opera (closed)</option>
-    </select>
-  </div>
-  <div class="howto" id="howto">
-    <b>Connect your YouTube login (one time per PC)</b>
-    <ol>
-      <li>Open <code>chrome://extensions</code> (Edge: <code>edge://extensions</code>) and turn on <b>Developer mode</b>.</li>
-      <li>Click <b>Load unpacked</b> and choose the <code>extension</code> folder inside your UHYTD folder.</li>
-      <li>Make sure you're signed in on <b>youtube.com</b>, then click the UHYTD extension icon (puzzle piece 🧩) → <b>Connect to UHYTD</b>.</li>
-    </ol>
-    It sends your YouTube sign-in <b>only to this app on your computer</b> and refreshes it every 30 minutes, so the "not a bot" error doesn't come back.
-    Using Firefox? Export cookies with any "cookies.txt" add-on and use <b>Upload cookies.txt</b>.
-  </div>
-
   <div class="tabs">
     <button class="tab on" data-p="br">YouTube</button>
     <button class="tab" data-p="yt">Download</button>
@@ -163,40 +137,38 @@
         <input id="bq" placeholder="Search YouTube…" autocomplete="off" />
         <button id="bgo">Search</button>
       </div>
-      <button class="gbtn" id="gbtn" title="Choose one of the Google accounts signed in to this browser">
+      <button class="gbtn" id="gbtn" title="Uses the Google account already signed in to this Chrome">
         <svg viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
-        Login with Google
-      </button>
+        Login with Google</button>
       <div class="user" id="user" style="display:none">
-        <img id="uimg" alt="" referrerpolicy="no-referrer" />
+        <span class="av" id="uav"></span>
         <div class="nm" id="uname"></div>
         <button class="ghost sm" id="glogout">Log out</button>
       </div>
     </div>
 
-    <div class="setup" id="setup">
-      <h3>One-time setup for "Login with Google"</h3>
-      Google requires every app with Google sign-in to have its own (free) Client ID. About 5 minutes:
+    <div class="setup" id="connect">
+      <h3>One last thing — only the first time on this PC</h3>
+      Chrome only lets its <b>own extensions</b> use the Google login that's already in your browser (normal web pages can't — that's what keeps your PC safe).
+      UHYTD's extension is inside your UHYTD folder. Add it once:
       <ol>
-        <li>Open <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">Google Cloud Console</a> → create a project named <code>UHYTD</code>.</li>
-        <li><a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API v3</a> → <b>Enable</b>.</li>
-        <li><a href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noopener">Google Auth Platform</a> → <b>Get started</b>: app name <code>UHYTD</code>, your email, audience <b>External</b>.
-            Then <b>Audience → Test users → Add users</b>: add every Gmail that will log in (up to 100).</li>
-        <li><b>Clients → Create client</b> → type <b>Web application</b> → under <b>Authorized JavaScript origins</b> add <code id="porigin"></code>
-            (also add <code>http://localhost:8000</code> if different) → <b>Create</b>.</li>
-        <li>Copy the <b>Client ID</b> (ends with <code>.apps.googleusercontent.com</code>) and paste it here:</li>
+        <li>Open <code>chrome://extensions</code> in a new tab <button class="ghost sm" id="copyext">Copy</button> and switch on <b>Developer mode</b> (top-right).</li>
+        <li>Click <b>Load unpacked</b> and pick this folder: <code id="extpath">UHYTD\extension</code></li>
+        <li>Come back here, reload the page, and click <b>Login with Google</b>. From then on it's one click.</li>
       </ol>
-      <div class="row2"><input id="gcid" placeholder="1234567890-abc123.apps.googleusercontent.com" /><button id="gsave">Save</button></div>
-      <div style="margin-top:8px;font-size:12.5px">Google will show "Google hasn't verified this app" — that's your own app: click <b>Continue</b>.
-        The Client ID is not a secret; it's saved in <code>config.json</code> on this PC (git-ignored).</div>
+      <div style="font-size:12.5px">Using Firefox? Export YouTube cookies with a cookies.txt add-on and
+        <label class="ghost sm upl" style="display:inline-block;cursor:pointer;margin-left:4px">upload cookies.txt<input type="file" id="cupl" accept=".txt,text/plain" hidden /></label>
+        <button class="ghost sm" id="cclose" style="float:right">Close</button></div>
     </div>
 
     <div class="chipsrow">
       <button class="vchip on" data-v="search">Search</button>
+      <button class="vchip" data-v="home" data-need disabled>Home</button>
       <button class="vchip" data-v="subs" data-need disabled>Subscriptions</button>
-      <button class="vchip" data-v="liked" data-need disabled>Liked videos</button>
-      <button class="vchip" data-v="lists" data-need disabled>Playlists</button>
-      <a href="#" id="gsetup" style="margin-left:auto;color:var(--muted);font-size:12.5px;align-self:center">Google login setup</a>
+      <button class="vchip" data-v="liked" data-need disabled>Liked</button>
+      <button class="vchip" data-v="later" data-need disabled>Watch later</button>
+      <button class="vchip" data-v="history" data-need disabled>History</button>
+      <button class="vchip" data-v="playlists" data-need disabled>Playlists</button>
     </div>
     <div class="brmsg" id="brmsg"></div>
 
@@ -355,45 +327,16 @@
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-/* ---------------- YouTube login ---------------- */
-const browserSel = $("browser");
-try { browserSel.value = localStorage.getItem("uhytd_browser") || ""; } catch {}
-browserSel.onchange = () => { try { localStorage.setItem("uhytd_browser", browserSel.value); } catch {} };
-let loginConnected = false;
-const browser = () => loginConnected ? null : (browserSel.value || null);
-const ago = t => { const m = Math.round((Date.now()/1000 - t) / 60); return m < 1 ? "just now" : m < 60 ? m + " min ago" : Math.round(m/60) + " h ago"; };
-
-async function refreshLogin(){
-  try {
-    const d = await (await fetch("/api/auth")).json();
-    loginConnected = !!d.connected;
-    const st = $("loginstate");
-    if (d.connected){
-      st.className = "state ok";
-      st.textContent = `✓ Connected (${d.source === "extension" ? "extension" : d.source === "upload" ? "cookies.txt" : "file"}, ${d.updated ? "updated " + ago(d.updated) : ""})`;
-      $("lremove").style.display = ""; browserSel.style.display = "none"; $("lhow").textContent = "Help";
-    } else {
-      st.className = "state no"; st.textContent = "Not connected";
-      $("lremove").style.display = "none"; browserSel.style.display = ""; $("lhow").textContent = "Connect";
-    }
-  } catch {}
-}
-$("lhow").onclick = () => $("howto").classList.toggle("on");
-$("cfile").onchange = async e => {
-  const f = e.target.files[0]; if (!f) return;
-  const fd = new FormData(); fd.append("file", f);
-  const r = await fetch("/api/cookies/upload", { method:"POST", body: fd }); const d = await r.json().catch(() => ({}));
-  if (!r.ok) alert(d.detail || "Upload failed"); else $("howto").classList.remove("on");
-  e.target.value = ""; refreshLogin();
+/* ---------------- login (handled in assets/browse.js) ---------------- */
+const browser = () => null;
+// when YouTube asks "confirm you're not a bot": refresh the Chrome login and retry once
+let retried = false;
+const showLoginHelp = (m, retry) => {
+  if (!/sign-in check|not a bot|log in|login/i.test(m || "") || !window.uhytdFixLogin) return;
+  if (retried) { retried = false; window.uhytdFixLogin(null); return; }
+  retried = true; window.uhytdFixLogin(retry || null);
+  setTimeout(() => retried = false, 20000);
 };
-$("lremove").onclick = async () => {
-  if (!confirm("Remove the saved YouTube login from this app?")) return;
-  await fetch("/api/cookies", { method:"DELETE" }); refreshLogin();
-};
-refreshLogin();
-setInterval(refreshLogin, 30000);
-// when YouTube asks for the bot check, open the help
-const showLoginHelp = m => { if (/sign-in check|YouTube login|cookies/i.test(m || "")) { $("howto").classList.add("on"); refreshLogin(); } };
 
 /* ---------------- tabs ---------------- */
 document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
@@ -422,7 +365,7 @@ $("go").onclick = async () => {
     const d = await r.json();
     if(!r.ok) throw new Error(d.detail || "Failed");
     currentUrl = url; renderYT(d); setMsg("");
-  }catch(e){ setMsg(e.message, true); showLoginHelp(e.message); }
+  }catch(e){ setMsg(e.message, true); showLoginHelp(e.message, () => $("go").click()); }
   $("go").disabled = false; $("go").textContent = "Get options";
 };
 
@@ -583,7 +526,7 @@ $("lgo").onclick = async () => {
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || "Failed");
     L.id = d.id; await pollLoop();
-  } catch (e) { lstatus(e.message, 0, true); showLoginHelp(e.message); }
+  } catch (e) { lstatus(e.message, 0, true); showLoginHelp(e.message, () => $("lgo").click()); }
   $("lgo").disabled = false;
 };
 
@@ -612,7 +555,7 @@ async function pollLoop(){
     await sleep(500);
     const r = await fetch(`/api/loop/${L.id}/status`); const p = await r.json();
     if (!r.ok) return lstatus(p.detail, 0, true);
-    if (p.stage === "error") { showLoginHelp(p.error); return lstatus(p.error, 0, true); }
+    if (p.stage === "error") { if (L.src === "url") showLoginHelp(p.error, () => $("lgo").click()); return lstatus(p.error, 0, true); }
     if (p.title){
       $("ltitle").style.display = "block";
       $("ltitle").textContent = p.title + (p.yt_duration && p.scanned < p.yt_duration

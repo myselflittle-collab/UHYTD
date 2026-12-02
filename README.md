@@ -1,40 +1,21 @@
 # UHYTD — YouTube browser, downloader & loop finder
 
-## YouTube tab (Login with Google)
-- **Search** YouTube (works without logging in, no API key needed).
-- **Login with Google** opens Google's own account picker — it lists the Google accounts already signed in to the browser you're using (Chrome, Edge, Firefox…).
-- After login: **Subscriptions** (→ each channel's videos), **Liked videos**, **Playlists**.
+## YouTube tab — Login with Google (your Chrome account)
+- **Search** YouTube (works without logging in).
+- **Login with Google** = one click: it uses the Google/YouTube account already signed in to your Chrome. No Google Cloud, no passwords.
+- After login: **Home** (recommended), **Subscriptions**, **Liked**, **Watch later**, **History**, **Playlists**.
 - Click a video to **watch it in the app**, then **⬇ Download** (any quality / a part) or **⟲ Find loop**.
+- The same login stops YouTube's "confirm you're not a bot" check. If it ever appears, the app refreshes the login from Chrome and retries by itself.
 
-Your Google sign-in token stays in that browser tab only and goes only to Google's YouTube API (read-only). Log out revokes it.
+### First time on a PC (once)
+Chrome only lets its **own extensions** use the browser's Google login — web pages can't (that's what keeps your PC safe). UHYTD's extension is in the `extension` folder:
+1. Open `chrome://extensions` (Edge: `edge://extensions`) → switch on **Developer mode**.
+2. **Load unpacked** → pick the `extension` folder inside UHYTD.
+3. Reload the app → **Login with Google**. Done — from then on it logs in by itself when you open the app.
 
-### One-time setup (free, ~5 min)
-Google requires your own Client ID for Google sign-in. Click **Google login setup** in the app for the steps:
-1. [Google Cloud Console](https://console.cloud.google.com/projectcreate) → new project `UHYTD`.
-2. Enable **YouTube Data API v3**.
-3. **Google Auth Platform** → Get started (External) → **Audience → Test users**: add the Gmail accounts that will log in (max 100 while unverified).
-4. **Clients → Create client → Web application**, Authorized JavaScript origin `http://localhost:8000`.
-5. Paste the Client ID in the app → Save (stored in `config.json`, git-ignored). Or set env var `UHYTD_GOOGLE_CLIENT_ID`.
-
-Google shows "Google hasn't verified this app" — it's your own app, click Continue.
-Note: Google login is for browsing. The **downloader** still uses the *Download login* below when YouTube asks "confirm you're not a bot" (Google doesn't let any app turn a Google sign-in into a YouTube download session).
-
-
-Paste a YouTube link → see every available resolution (4K … 144p + audio-only) with approximate sizes → click **Download** to save it in that quality, with a live progress bar.
-
-Built with a plain HTML/JS front end and a small FastAPI + [yt-dlp](https://github.com/yt-dlp/yt-dlp) server.
-
-## YouTube login ("Sign in to confirm you're not a bot")
-YouTube sometimes blocks downloads until it sees a signed-in user. UHYTD ships its own browser extension for this — set it up **once per PC**:
-
-1. Open `chrome://extensions` (Edge: `edge://extensions`, Brave: `brave://extensions`) → turn on **Developer mode**.
-2. **Load unpacked** → choose the `extension` folder inside UHYTD.
-3. Sign in on youtube.com, click the UHYTD extension icon → **Connect to UHYTD**.
-
-The app shows **✓ Connected**. The extension sends your youtube.com cookies **only to `localhost`** (never anywhere else) and refreshes them every 30 minutes while the browser is open, so the login never goes stale. The server refuses login changes from other websites.
-
-Firefox / no extension: export a `cookies.txt` with any cookies.txt add-on and use **Upload cookies.txt** in the app.
-The saved login (`cookies.txt`, `cookies_meta.json`) is git-ignored — it never gets uploaded. Treat it like a password.
+The extension sends your youtube.com cookies and Chrome account email **only to UHYTD on localhost**; the page itself never sees them. **Log out** stops it until you log in again.
+Firefox: export a `cookies.txt` with any cookies.txt add-on and use *upload cookies.txt* in the login card.
+The saved login (`cookies.txt`, `cookies_meta.json`) is git-ignored. Treat it like a password.
 
 ## Download only a part
 After **Get options**, fill the **Start time** and **End time** boxes (e.g. `0:32:25.006` → `0:37:32.082`; `32:25.006` or `32m 25s 6ms` also work) and click Download on any quality.
@@ -76,8 +57,9 @@ If downloads stop working after a YouTube change: `pip install -U yt-dlp`.
 ## Files
 - `index.html` – the UI
 - `server.py` – YouTube API: `/api/info`, `/api/prepare`, `/api/progress/{job}`, `/api/file/{job}`
-- `ytauth.py` – YouTube login (cookies) + readable error messages
-- `extension/` – UHYTD YouTube Login browser extension (Chrome / Edge / Brave)
+- `ytauth.py` – login storage (cookies) + readable error messages
+- `extension/` – "Login with Chrome" extension (Chrome / Edge / Brave)
+- `assets/` – YouTube tab (browse.js / browse.css)
 - `loop.py` – Loop Finder: `/api/loop/upload`, `/status`, `/analyze`, `/matches`, `/extract`
 - `requirements.txt`
 

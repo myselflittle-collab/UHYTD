@@ -1,9 +1,18 @@
-// UHYTD YouTube Login — sends your youtube.com cookies ONLY to your own local UHYTD server.
+// UHYTD — Login with Chrome.
+// Sends your youtube.com cookies + Chrome account email ONLY to your own local UHYTD server.
 const DEFAULT_SERVER = "http://localhost:8000";
+const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 
 async function getServer() {
   const { server } = await chrome.storage.local.get("server");
   return (server || DEFAULT_SERVER).replace(/\/+$/, "");
+}
+
+async function chromeEmail() {
+  try {
+    const p = await chrome.identity.getProfileUserInfo({ accountStatus: "ANY" });
+    return p && p.email ? p.email : null;
+  } catch { return null; }
 }
 
 async function youtubeCookies() {
@@ -15,16 +24,15 @@ async function youtubeCookies() {
   }));
 }
 
-async function sync(manual = false) {
-  const server = await getServer();
-  // only ever talk to a local address
-  if (!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(server)) {
-    return { ok: false, error: "Server must be http://localhost:PORT or http://127.0.0.1:PORT" };
-  }
+async function sync(server) {
+  server = server || await getServer();
+  if (!LOCAL.test(server)) return { ok: false, error: "UHYTD must run on http://localhost or http://127.0.0.1" };
   const cookies = await youtubeCookies();
   const signedIn = cookies.some(c => ["SAPISID", "__Secure-3PAPISID", "LOGIN_INFO", "SID"].includes(c.name));
+  const email = await chromeEmail();
   if (!signedIn) {
-    const r = { ok: false, error: "You're not signed in to YouTube in this browser. Open youtube.com, sign in, then try again." };
+    const r = { ok: false, needYoutube: true,
+      error: "This Chrome isn't signed in to YouTube yet. Open youtube.com, click Sign in (pick your Google account), then click Login again." };
     await chrome.storage.local.set({ last: { ...r, at: Date.now() } });
     return r;
   }
@@ -32,24 +40,47 @@ async function sync(manual = false) {
     const res = await fetch(server + "/api/cookies", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-UHYTD": "1" },
-      body: JSON.stringify({ source: "extension", cookies })
+      body: JSON.stringify({ source: "extension", email, cookies })
     });
     const d = await res.json().catch(() => ({}));
-    const r = res.ok ? { ok: true, count: d.count } : { ok: false, error: d.detail || ("Server said " + res.status) };
+    const r = res.ok ? { ok: true, email } : { ok: false, error: d.detail || ("Server said " + res.status) };
     await chrome.storage.local.set({ last: { ...r, at: Date.now() } });
     return r;
-  } catch (e) {
-    const r = { ok: false, error: "UHYTD isn't running at " + server + ". Start it with: python server.py", offline: true };
-    if (manual) await chrome.storage.local.set({ last: { ...r, at: Date.now() } });
-    return r;
+  } catch {
+    return { ok: false, offline: true, error: "UHYTD isn't running at " + server + ". Start it with: python server.py" };
   }
 }
 
-// keep the app's login fresh: on browser start, on install, and every 30 minutes
-chrome.runtime.onInstalled.addListener(() => { chrome.alarms.create("sync", { periodInMinutes: 30 }); sync(); });
-chrome.runtime.onStartup.addListener(() => { chrome.alarms.create("sync", { periodInMinutes: 30 }); sync(); });
-chrome.alarms.onAlarm.addListener(a => { if (a.name === "sync") sync(); });
+async function handle(msg) {
+  const origin = msg.origin && LOCAL.test(msg.origin) ? msg.origin : null;
+  if (msg.type === "connect") {                         // user clicked "Login with Google" in the app
+    await chrome.storage.local.set({ paused: false, ...(origin ? { server: origin } : {}) });
+    return sync(origin);
+  }
+  if (msg.type === "logout") {
+    await chrome.storage.local.set({ paused: true });
+    return { ok: true };
+  }
+  if (msg.type === "status") {
+    const { paused } = await chrome.storage.local.get("paused");
+    return { ok: true, paused: !!paused, email: await chromeEmail() };
+  }
+  if (msg.type === "auto" || msg.type === "sync") {
+    const { paused } = await chrome.storage.local.get("paused");
+    if (paused && msg.type === "auto") return { ok: false, paused: true };
+    if (msg.type === "sync") await chrome.storage.local.set({ paused: false });
+    return sync(msg.type === "auto" ? (origin || undefined) : undefined);
+  }
+  return { ok: false, error: "unknown" };
+}
 
-chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
-  if (msg && msg.type === "sync") { sync(true).then(reply); return true; }
-});
+chrome.runtime.onMessage.addListener((msg, _s, reply) => { handle(msg || {}).then(reply); return true; });
+
+// keep the login fresh: on browser start, on install, and every 30 minutes
+async function periodic() {
+  const { paused } = await chrome.storage.local.get("paused");
+  if (!paused) sync();
+}
+chrome.runtime.onInstalled.addListener(() => { chrome.alarms.create("sync", { periodInMinutes: 30 }); periodic(); });
+chrome.runtime.onStartup.addListener(() => { chrome.alarms.create("sync", { periodInMinutes: 30 }); periodic(); });
+chrome.alarms.onAlarm.addListener(a => { if (a.name === "sync") periodic(); });

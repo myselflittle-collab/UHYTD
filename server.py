@@ -45,42 +45,9 @@ def index():
 
 app.mount("/assets", StaticFiles(directory=os.path.join(BASE_DIR, "assets")), name="assets")
 
-# ---------------------------------------------------------------- Google login config
-CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
-CLIENT_ID_RE = re.compile(r"^[0-9]+-[0-9a-z]+\.apps\.googleusercontent\.com$")
-
-
-def load_config() -> dict:
-    try:
-        with open(CONFIG_FILE) as f:
-            return json.load(f)
-    except Exception:
-        return {}
-
-
-@app.get("/api/config")
-def get_config():
-    cid = os.environ.get("UHYTD_GOOGLE_CLIENT_ID") or load_config().get("google_client_id") or ""
-    return {"google_client_id": cid}
-
-
-class ConfigReq(BaseModel):
-    google_client_id: str
-
-
-@app.post("/api/config")
-def set_config(req: ConfigReq, request: Request):
-    if not origin_ok(request.headers.get("origin")):
-        raise HTTPException(403, "Not allowed")
-    cid = req.google_client_id.strip()
-    if cid and not CLIENT_ID_RE.match(cid):
-        raise HTTPException(400, "That doesn't look like a Google OAuth Client ID "
-                                 "(it ends with .apps.googleusercontent.com)")
-    cfg = load_config()
-    cfg["google_client_id"] = cid
-    with open(CONFIG_FILE, "w") as f:
-        json.dump(cfg, f, indent=2)
-    return {"ok": True}
+@app.get("/api/where")
+def where():
+    return {"extension": os.path.join(BASE_DIR, "extension")}
 
 
 # ---------------------------------------------------------------- search (no API key / quota needed)
@@ -115,6 +82,46 @@ def search(q: str, n: int = 24, browser: str | None = None):
     return _flat_list(f"ytsearch{max(1, min(60, n))}:{q}", max(1, min(60, n)), browser)
 
 
+FEEDS = {"home": ":ytrec", "subs": ":ytsubs", "liked": ":ytfav", "later": ":ytwatchlater",
+         "history": ":ythistory", "playlists": "https://www.youtube.com/feed/playlists"}
+
+
+@app.get("/api/feed")
+def feed(name: str, n: int = 48):
+    if name not in FEEDS:
+        raise HTTPException(400, "Unknown feed")
+    if not cookie_status().get("connected"):
+        raise HTTPException(401, "Log in first")
+    n = max(1, min(150, n))
+    if name != "playlists":
+        return _flat_list(FEEDS[name], n, None)
+    opts = {"quiet": True, "no_warnings": True, "extract_flat": "in_playlist", "skip_download": True,
+            "playlistend": n, **auth_opts(None)}
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            data = ydl.extract_info(FEEDS[name], download=False)
+    except Exception as e:
+        raise HTTPException(400, clean_error(e))
+    items = []
+    for e in data.get("entries") or []:
+        pid = e.get("id") or ""
+        m = re.search(r"[?&]list=([\w-]+)", e.get("url") or "")
+        pid = m.group(1) if m else pid
+        if not re.match(r"^(PL|LL|WL|FL|OL|RD|UU)[\w-]+$", pid):
+            continue
+        items.append({"id": pid, "title": e.get("title") or "Playlist",
+                      "count": e.get("playlist_count") or e.get("video_count"),
+                      "thumb": ((e.get("thumbnails") or [{}])[-1] or {}).get("url")})
+    return {"items": items}
+
+
+@app.get("/api/playlist")
+def playlist(id: str, n: int = 100):
+    if not re.match(r"^[\w-]{2,64}$", id):
+        raise HTTPException(400, "Bad playlist id")
+    return _flat_list(f"https://www.youtube.com/playlist?list={id}", max(1, min(200, n)), None)
+
+
 @app.get("/api/channel")
 def channel(id: str, n: int = 48, browser: str | None = None):
     if not re.match(r"^UC[\w-]{22}$", id):
@@ -129,6 +136,7 @@ def auth_status():
 
 class CookiesReq(BaseModel):
     source: str = "extension"
+    email: str | None = None
     cookies: list[dict]
 
 
@@ -137,7 +145,7 @@ def set_cookies(req: CookiesReq, request: Request):
     if request.headers.get("x-uhytd") != "1" or not origin_ok(request.headers.get("origin")):
         raise HTTPException(403, "Not allowed")
     try:
-        n = save_cookie_list(req.cookies, "extension")
+        n = save_cookie_list(req.cookies, "extension", req.email)
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {"ok": True, "count": n}
