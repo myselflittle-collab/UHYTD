@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>YT Downloader</title>
+<style>
+  :root{
+    --bg:#0e0f13; --card:#171920; --line:#262934; --text:#eceef3; --muted:#8b90a0;
+    --accent:#ff3d3d; --accent2:#ff7a45; --ok:#34c77b;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text);
+       min-height:100vh;display:flex;justify-content:center;padding:40px 16px}
+  .wrap{width:100%;max-width:720px}
+  h1{font-size:28px;font-weight:800;letter-spacing:-.5px;display:flex;align-items:center;gap:10px}
+  h1 span.logo{width:38px;height:28px;border-radius:8px;background:linear-gradient(135deg,var(--accent),var(--accent2));
+       display:grid;place-items:center}
+  h1 span.logo:after{content:"";border-left:11px solid #fff;border-top:7px solid transparent;border-bottom:7px solid transparent;margin-left:3px}
+  .sub{color:var(--muted);margin:6px 0 24px}
+  .search{display:flex;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:8px}
+  .search input{flex:1;background:transparent;border:0;outline:0;color:var(--text);font-size:15px;padding:10px}
+  button{cursor:pointer;border:0;border-radius:10px;font-weight:700;font-size:14px;padding:11px 18px;color:#fff;
+         background:linear-gradient(135deg,var(--accent),var(--accent2));transition:opacity .15s}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  .msg{margin-top:14px;color:var(--muted);font-size:14px;min-height:20px}
+  .msg.err{color:#ff7b7b}
+  .video{display:none;margin-top:22px;background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+  .head{display:flex;gap:16px;padding:16px;border-bottom:1px solid var(--line)}
+  .head img{width:180px;aspect-ratio:16/9;object-fit:cover;border-radius:10px;background:#000;flex-shrink:0}
+  .head h2{font-size:17px;line-height:1.35}
+  .head .meta{color:var(--muted);font-size:13px;margin-top:6px}
+  .list{padding:8px}
+  .row{display:flex;align-items:center;gap:12px;padding:12px;border-radius:10px}
+  .row:hover{background:#1d2029}
+  .badge{min-width:68px;text-align:center;font-weight:800;font-size:14px;padding:6px 8px;border-radius:8px;background:#232633}
+  .badge.hd{background:rgba(255,61,61,.15);color:#ff8a7a}
+  .info{flex:1;color:var(--muted);font-size:13px}
+  .row button{padding:9px 14px;font-size:13px}
+  .bar{height:6px;background:#232633;border-radius:6px;overflow:hidden;margin-top:6px;display:none}
+  .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width .3s}
+  .note{color:var(--muted);font-size:12.5px;padding:12px 16px;border-top:1px solid var(--line)}
+  .spin{display:inline-block;width:14px;height:14px;border:2px solid #fff6;border-top-color:#fff;border-radius:50%;
+        animation:s .7s linear infinite;vertical-align:-2px}
+  @keyframes s{to{transform:rotate(360deg)}}
+  @media(max-width:560px){.head{flex-direction:column}.head img{width:100%}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1><span class="logo"></span>YT Downloader</h1>
+  <p class="sub">Paste a YouTube link, pick a quality, download.</p>
+
+  <div class="search">
+    <input id="url" placeholder="https://www.youtube.com/watch?v=..." autocomplete="off" />
+    <button id="go">Get options</button>
+  </div>
+  <div id="msg" class="msg"></div>
+
+  <div id="video" class="video">
+    <div class="head">
+      <img id="thumb" alt="" />
+      <div>
+        <h2 id="title"></h2>
+        <div class="meta" id="meta"></div>
+      </div>
+    </div>
+    <div class="list" id="list"></div>
+    <div class="note" id="note"></div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let currentUrl = "";
+
+const fmtSize = b => !b ? "size unknown" :
+  b > 1e9 ? (b/1e9).toFixed(2)+" GB" : b > 1e6 ? (b/1e6).toFixed(1)+" MB" : (b/1e3).toFixed(0)+" KB";
+const fmtTime = s => { if(!s) return ""; const h=Math.floor(s/3600), m=Math.floor(s%3600/60), x=String(s%60).padStart(2,"0");
+  return h ? `${h}:${String(m).padStart(2,"0")}:${x}` : `${m}:${x}`; };
+const label = h => h>=2160?"4K":h>=1440?"2K":h+"p";
+
+function setMsg(t, err=false){ $("msg").textContent = t; $("msg").className = "msg" + (err?" err":""); }
+
+$("url").addEventListener("keydown", e => { if(e.key === "Enter") $("go").click(); });
+
+$("go").onclick = async () => {
+  const url = $("url").value.trim();
+  if(!/youtu\.?be/.test(url)){ setMsg("Please paste a valid YouTube link.", true); return; }
+  $("go").disabled = true; $("go").innerHTML = '<span class="spin"></span>';
+  $("video").style.display = "none"; setMsg("Reading video info…");
+  try{
+    const r = await fetch("/api/info?url=" + encodeURIComponent(url));
+    const d = await r.json();
+    if(!r.ok) throw new Error(d.detail || "Failed");
+    currentUrl = url; render(d); setMsg("");
+  }catch(e){ setMsg(e.message, true); }
+  $("go").disabled = false; $("go").textContent = "Get options";
+};
+
+function render(d){
+  $("thumb").src = d.thumbnail || "";
+  $("title").textContent = d.title;
+  $("meta").textContent = [d.channel, fmtTime(d.duration)].filter(Boolean).join(" • ");
+  const rows = d.resolutions.map(r => ({
+    q: String(r.height), badge: label(r.height), hd: r.height >= 720,
+    info: `MP4 video${r.fps ? " • " + Math.round(r.fps) + "fps" : ""} • ~${fmtSize(r.size)}`
+  }));
+  rows.push({ q: "audio", badge: "Audio", hd:false, info: `M4A audio only • ~${fmtSize(d.audio_size)}` });
+
+  $("list").innerHTML = rows.map(r => `
+    <div class="row" data-q="${r.q}">
+      <div class="badge ${r.hd ? "hd" : ""}">${r.badge}</div>
+      <div class="info"><div class="txt">${r.info}</div><div class="bar"><i></i></div></div>
+      <button>Download</button>
+    </div>`).join("");
+  $("list").querySelectorAll(".row").forEach(row =>
+    row.querySelector("button").onclick = () => download(row));
+
+  $("note").textContent = d.ffmpeg
+    ? "Sizes are approximate. HD files are merged on your computer, so they take a moment to prepare."
+    : "ffmpeg isn't installed, so only qualities with built-in audio are shown (usually up to 360p). Install ffmpeg and restart the server to unlock 720p/1080p/4K.";
+  $("video").style.display = "block";
+}
+
+async function download(row){
+  const btn = row.querySelector("button"), bar = row.querySelector(".bar"),
+        fill = bar.querySelector("i"), txt = row.querySelector(".txt"), orig = txt.textContent;
+  btn.disabled = true; btn.innerHTML = '<span class="spin"></span>'; bar.style.display = "block"; fill.style.width = "0";
+  try{
+    const r = await fetch("/api/prepare", { method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({ url: currentUrl, quality: row.dataset.q }) });
+    const { job, detail } = await r.json();
+    if(!r.ok) throw new Error(detail || "Failed");
+
+    while(true){
+      await new Promise(s => setTimeout(s, 700));
+      const p = await (await fetch("/api/progress/" + job)).json();
+      if(p.stage === "error") throw new Error(p.error);
+      fill.style.width = (p.percent || 0) + "%";
+      if(p.stage === "processing") txt.textContent = "Merging video + audio…";
+      else if(p.stage === "downloading")
+        txt.textContent = `Downloading ${p.percent || 0}%` + (p.speed ? ` • ${fmtSize(p.speed)}/s` : "");
+      if(p.stage === "ready"){
+        const a = document.createElement("a"); a.href = "/api/file/" + job; a.download = p.filename || "";
+        document.body.appendChild(a); a.click(); a.remove();
+        txt.textContent = "✓ Saved: " + p.filename; fill.style.background = "var(--ok)";
+        break;
+      }
+    }
+  }catch(e){ txt.textContent = "Error: " + e.message; txt.style.color = "#ff7b7b"; }
+  btn.disabled = false; btn.textContent = "Download";
+  setTimeout(() => { bar.style.display = "none"; fill.style.background = ""; txt.style.color = ""; txt.textContent = orig; }, 6000);
+}
+</script>
+</body>
+</html>

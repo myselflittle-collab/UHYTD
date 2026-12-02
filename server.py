@@ -1,0 +1,174 @@
+"""
+YT Downloader — local server
+Run:  pip install -r requirements.txt
+      python server.py
+Open: http://localhost:8000
+"""
+import os
+import re
+import shutil
+import tempfile
+import threading
+import uuid
+
+import uvicorn
+import yt_dlp
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+from starlette.background import BackgroundTask
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+HAS_FFMPEG = shutil.which("ffmpeg") is not None
+
+app = FastAPI(title="YT Downloader")
+JOBS: dict[str, dict] = {}
+
+
+def safe_name(name: str) -> str:
+    name = re.sub(r'[\\/:*?"<>|]+', "", name).strip()
+    return name[:120] or "video"
+
+
+@app.get("/")
+def index():
+    return FileResponse(os.path.join(BASE_DIR, "index.html"))
+
+
+@app.get("/api/info")
+def info(url: str):
+    try:
+        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True}) as ydl:
+            data = ydl.extract_info(url, download=False)
+    except Exception as e:
+        raise HTTPException(400, f"Could not read this link: {e}")
+
+    formats = data.get("formats") or []
+    best_audio = max(
+        (f.get("filesize") or f.get("filesize_approx") or 0
+         for f in formats if f.get("vcodec") == "none" and f.get("acodec") != "none"),
+        default=0,
+    )
+
+    by_height: dict[int, dict] = {}
+    for f in formats:
+        h = f.get("height")
+        if not h or f.get("vcodec") in (None, "none"):
+            continue
+        progressive = f.get("acodec") not in (None, "none")
+        # Without ffmpeg we can only offer formats that already contain audio
+        if not HAS_FFMPEG and not progressive:
+            continue
+        size = f.get("filesize") or f.get("filesize_approx") or 0
+        if not progressive:
+            size += best_audio
+        cur = by_height.get(h)
+        if cur is None or size > cur["size"]:
+            by_height[h] = {"height": h, "fps": f.get("fps"), "size": size}
+
+    resolutions = sorted(by_height.values(), key=lambda r: r["height"], reverse=True)
+    return {
+        "title": data.get("title"),
+        "channel": data.get("uploader"),
+        "duration": data.get("duration"),
+        "thumbnail": data.get("thumbnail"),
+        "resolutions": resolutions,
+        "audio_size": best_audio,
+        "ffmpeg": HAS_FFMPEG,
+    }
+
+
+class PrepareReq(BaseModel):
+    url: str
+    quality: str  # e.g. "1080" or "audio"
+
+
+def run_job(job_id: str, url: str, quality: str):
+    job = JOBS[job_id]
+    tmp = tempfile.mkdtemp(prefix="ytdl_")
+    job["dir"] = tmp
+
+    def hook(d):
+        if d["status"] == "downloading":
+            total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+            done = d.get("downloaded_bytes") or 0
+            job["percent"] = round(done * 100 / total, 1) if total else job["percent"]
+            job["speed"] = d.get("speed")
+            job["stage"] = "downloading"
+        elif d["status"] == "finished":
+            job["stage"] = "processing"
+
+    opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "outtmpl": os.path.join(tmp, "%(title)s.%(ext)s"),
+        "progress_hooks": [hook],
+    }
+    if quality == "audio":
+        opts["format"] = "bestaudio[ext=m4a]/bestaudio"
+    else:
+        h = int(quality)
+        if HAS_FFMPEG:
+            opts["format"] = (
+                f"bv*[height={h}][ext=mp4]+ba[ext=m4a]/"
+                f"bv*[height={h}]+ba/b[height={h}]/bv*[height<={h}]+ba/b"
+            )
+            opts["merge_output_format"] = "mp4"
+        else:
+            opts["format"] = f"b[height={h}]/b[height<={h}]/b"
+
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            data = ydl.extract_info(url, download=True)
+        files = [os.path.join(tmp, f) for f in os.listdir(tmp)
+                 if not f.endswith((".part", ".ytdl"))]
+        if not files:
+            raise RuntimeError("No file was produced")
+        path = max(files, key=os.path.getsize)
+        ext = os.path.splitext(path)[1]
+        label = "audio" if quality == "audio" else f"{quality}p"
+        job.update(stage="ready", percent=100, path=path,
+                   filename=f"{safe_name(data.get('title', 'video'))} [{label}]{ext}")
+    except Exception as e:
+        job.update(stage="error", error=str(e))
+
+
+@app.post("/api/prepare")
+def prepare(req: PrepareReq):
+    if req.quality != "audio" and not req.quality.isdigit():
+        raise HTTPException(400, "Bad quality")
+    job_id = uuid.uuid4().hex
+    JOBS[job_id] = {"stage": "starting", "percent": 0, "speed": None}
+    threading.Thread(target=run_job, args=(job_id, req.url, req.quality), daemon=True).start()
+    return {"job": job_id}
+
+
+@app.get("/api/progress/{job_id}")
+def progress(job_id: str):
+    job = JOBS.get(job_id)
+    if not job:
+        raise HTTPException(404, "Unknown job")
+    return {k: job.get(k) for k in ("stage", "percent", "speed", "error", "filename")}
+
+
+@app.get("/api/file/{job_id}")
+def get_file(job_id: str):
+    job = JOBS.get(job_id)
+    if not job or job.get("stage") != "ready":
+        raise HTTPException(404, "File not ready")
+
+    def cleanup():
+        shutil.rmtree(job.get("dir", ""), ignore_errors=True)
+        JOBS.pop(job_id, None)
+
+    return FileResponse(job["path"], filename=job["filename"],
+                        media_type="application/octet-stream",
+                        background=BackgroundTask(cleanup))
+
+
+if __name__ == "__main__":
+    print(f"ffmpeg found: {HAS_FFMPEG}" + ("" if HAS_FFMPEG else
+          "  (install ffmpeg to unlock 720p/1080p/4K)"))
+    print("Open http://localhost:8000")
+    uvicorn.run(app, host="0.0.0.0", port=8000)
