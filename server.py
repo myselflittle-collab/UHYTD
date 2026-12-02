@@ -54,7 +54,20 @@ def diag():
     except Exception:
         ejs = False
     return {"yt_dlp": yt_dlp.version.__version__, "deno": ytauth.DENO, "ejs": ejs,
-            "ffmpeg": HAS_FFMPEG, "login": cookie_status().get("connected", False)}
+            "ffmpeg": HAS_FFMPEG, "ffmpeg_info": ffmpeg_info(), "login": cookie_status().get("connected", False)}
+
+
+def ffmpeg_info():
+    import subprocess
+    p = shutil.which("ffmpeg")
+    if not p:
+        return None
+    try:
+        v = subprocess.run([p, "-hide_banner", "-version"], capture_output=True, text=True, timeout=10).stdout.splitlines()[0]
+        dec = subprocess.run([p, "-hide_banner", "-decoders"], capture_output=True, text=True, timeout=10).stdout
+        return {"path": p, "version": v, "av1": (" av1 " in dec or "libdav1d" in dec), "vp9": " vp9 " in dec}
+    except Exception as e:
+        return {"path": p, "error": str(e)}
 
 
 @app.get("/api/where")
