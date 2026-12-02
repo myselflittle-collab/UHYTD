@@ -1,8 +1,20 @@
-# YT Downloader
+# UHYTD — YT Downloader & Loop Finder
 
 Paste a YouTube link → see every available resolution (4K … 144p + audio-only) with approximate sizes → click **Download** to save it in that quality, with a live progress bar.
 
 Built with a plain HTML/JS front end and a small FastAPI + [yt-dlp](https://github.com/yt-dlp/yt-dlp) server.
+
+## Loop Finder
+Upload any video (or GIF) in the **Loop Finder** tab:
+
+- Finds frames that repeat and marks the **exact loop start and end frame** (frame-accurate, refined at native fps).
+- Timeline shows how similar every moment is to the selected frame; yellow markers = the same frame found elsewhere.
+- **Find this frame elsewhere** — pause on any frame and see every time it appears again.
+- Nudge start/end by ±1 frame, set them from the playhead, and **Preview loop** before cutting.
+- **Extract loop** — cuts frames `[start, end)` (end = the frame identical to start), so the clip repeats seamlessly. Optional repeat ×N and audio.
+- **Match tolerance** — raise it for heavily compressed videos, lower it if it matches frames that only look alike.
+
+Loop Finder needs ffmpeg.
 
 ## Run
 
@@ -24,7 +36,8 @@ If downloads stop working after a YouTube change: `pip install -U yt-dlp`.
 
 ## Files
 - `index.html` – the UI
-- `server.py` – API: `/api/info`, `/api/prepare`, `/api/progress/{job}`, `/api/file/{job}`
+- `server.py` – YouTube API: `/api/info`, `/api/prepare`, `/api/progress/{job}`, `/api/file/{job}`
+- `loop.py` – Loop Finder: `/api/loop/upload`, `/status`, `/analyze`, `/matches`, `/extract`
 - `requirements.txt`
 
 Only download videos you own or have permission to save.

@@ -18,10 +18,13 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
+import loop
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 HAS_FFMPEG = shutil.which("ffmpeg") is not None
 
 app = FastAPI(title="YT Downloader")
+app.include_router(loop.router)
 JOBS: dict[str, dict] = {}
 
 

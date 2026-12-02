@@ -3,29 +3,37 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>YT Downloader</title>
+<title>UHYTD — YT Downloader & Loop Finder</title>
 <style>
   :root{
     --bg:#0e0f13; --card:#171920; --line:#262934; --text:#eceef3; --muted:#8b90a0;
-    --accent:#ff3d3d; --accent2:#ff7a45; --ok:#34c77b;
+    --accent:#ff3d3d; --accent2:#ff7a45; --ok:#34c77b; --blue:#4da3ff; --chip:#232633;
   }
   *{box-sizing:border-box;margin:0;padding:0}
   body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text);
-       min-height:100vh;display:flex;justify-content:center;padding:40px 16px}
-  .wrap{width:100%;max-width:720px}
+       min-height:100vh;display:flex;justify-content:center;padding:36px 16px}
+  .wrap{width:100%;max-width:820px}
   h1{font-size:28px;font-weight:800;letter-spacing:-.5px;display:flex;align-items:center;gap:10px}
   h1 span.logo{width:38px;height:28px;border-radius:8px;background:linear-gradient(135deg,var(--accent),var(--accent2));
        display:grid;place-items:center}
   h1 span.logo:after{content:"";border-left:11px solid #fff;border-top:7px solid transparent;border-bottom:7px solid transparent;margin-left:3px}
-  .sub{color:var(--muted);margin:6px 0 24px}
+  .sub{color:var(--muted);margin:6px 0 20px}
+  .tabs{display:flex;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:5px;margin-bottom:18px;width:fit-content}
+  .tab{background:transparent;color:var(--muted);padding:9px 16px;border-radius:8px}
+  .tab.on{background:#262a36;color:var(--text)}
+  .panel{display:none}.panel.on{display:block}
   .search{display:flex;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:8px}
   .search input{flex:1;background:transparent;border:0;outline:0;color:var(--text);font-size:15px;padding:10px}
   button{cursor:pointer;border:0;border-radius:10px;font-weight:700;font-size:14px;padding:11px 18px;color:#fff;
-         background:linear-gradient(135deg,var(--accent),var(--accent2));transition:opacity .15s}
+         background:linear-gradient(135deg,var(--accent),var(--accent2));transition:opacity .15s;font-family:inherit}
   button:disabled{opacity:.5;cursor:not-allowed}
+  button.ghost{background:var(--chip);color:var(--text);font-weight:600}
+  button.ghost:hover{background:#2c3040}
+  button.sm{padding:7px 11px;font-size:12.5px;border-radius:8px}
   .msg{margin-top:14px;color:var(--muted);font-size:14px;min-height:20px}
-  .msg.err{color:#ff7b7b}
-  .video{display:none;margin-top:22px;background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+  .msg.err,.err{color:#ff7b7b}
+  .card{margin-top:18px;background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+  .video{display:none}
   .head{display:flex;gap:16px;padding:16px;border-bottom:1px solid var(--line)}
   .head img{width:180px;aspect-ratio:16/9;object-fit:cover;border-radius:10px;background:#000;flex-shrink:0}
   .head h2{font-size:17px;line-height:1.35}
@@ -33,57 +41,189 @@
   .list{padding:8px}
   .row{display:flex;align-items:center;gap:12px;padding:12px;border-radius:10px}
   .row:hover{background:#1d2029}
-  .badge{min-width:68px;text-align:center;font-weight:800;font-size:14px;padding:6px 8px;border-radius:8px;background:#232633}
+  .badge{min-width:68px;text-align:center;font-weight:800;font-size:14px;padding:6px 8px;border-radius:8px;background:var(--chip)}
   .badge.hd{background:rgba(255,61,61,.15);color:#ff8a7a}
   .info{flex:1;color:var(--muted);font-size:13px}
   .row button{padding:9px 14px;font-size:13px}
-  .bar{height:6px;background:#232633;border-radius:6px;overflow:hidden;margin-top:6px;display:none}
+  .bar{height:6px;background:var(--chip);border-radius:6px;overflow:hidden;margin-top:6px;display:none}
   .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width .3s}
   .note{color:var(--muted);font-size:12.5px;padding:12px 16px;border-top:1px solid var(--line)}
   .spin{display:inline-block;width:14px;height:14px;border:2px solid #fff6;border-top-color:#fff;border-radius:50%;
         animation:s .7s linear infinite;vertical-align:-2px}
   @keyframes s{to{transform:rotate(360deg)}}
-  @media(max-width:560px){.head{flex-direction:column}.head img{width:100%}}
+
+  /* Loop finder */
+  .drop{display:block;border:2px dashed #353a4a;border-radius:16px;padding:34px 16px;text-align:center;color:var(--muted);cursor:pointer;
+        background:var(--card);transition:.15s}
+  .drop.over,.drop:hover{border-color:var(--accent2);color:var(--text)}
+  .drop b{color:var(--text)}
+  .pad{padding:16px}
+  video{width:100%;max-height:420px;background:#000;display:block}
+  .status{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:14px}
+  .status .bar{display:block;flex:1;margin:0}
+  .summary{font-size:15px;line-height:1.5}
+  .summary b{color:#fff}
+  .pill{display:inline-block;background:rgba(52,199,123,.15);color:var(--ok);font-weight:700;font-size:12px;padding:3px 9px;border-radius:20px;margin-right:6px}
+  .pill.warn{background:rgba(255,170,60,.15);color:#ffb35c}
+  canvas#tl{width:100%;height:110px;display:block;background:#12141a;border-radius:10px;cursor:pointer}
+  .legend{display:flex;gap:16px;flex-wrap:wrap;color:var(--muted);font-size:12px;margin-top:8px}
+  .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .pt{background:#12141a;border:1px solid var(--line);border-radius:12px;padding:12px}
+  .pt h4{font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted);margin-bottom:8px;display:flex;justify-content:space-between}
+  .pt canvas{width:100%;aspect-ratio:16/9;background:#000;border-radius:8px;display:block}
+  .pt .tm{font-size:15px;font-weight:700;margin:8px 0 6px;font-variant-numeric:tabular-nums}
+  .pt .btns{display:flex;gap:6px;flex-wrap:wrap}
+  .ctrl{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .ctrl label{color:var(--muted);font-size:13px;display:flex;align-items:center;gap:6px}
+  .ctrl input[type=number]{width:64px;background:#12141a;border:1px solid var(--line);color:var(--text);border-radius:8px;padding:7px}
+  .ctrl input[type=range]{accent-color:var(--accent2)}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+  .chip{background:var(--chip);border-radius:20px;padding:5px 11px;font-size:12.5px;cursor:pointer;font-variant-numeric:tabular-nums}
+  .chip:hover{background:#2f3443}
+  .sec{border-top:1px solid var(--line)}
+  .sec h3{font-size:13px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted);margin-bottom:10px}
+  @media(max-width:600px){.head{flex-direction:column}.head img{width:100%}.grid{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
 <div class="wrap">
-  <h1><span class="logo"></span>YT Downloader</h1>
-  <p class="sub">Paste a YouTube link, pick a quality, download.</p>
+  <h1><span class="logo"></span>UHYTD</h1>
+  <p class="sub">Download YouTube videos in any quality, or find and cut the perfect loop from your own video.</p>
 
-  <div class="search">
-    <input id="url" placeholder="https://www.youtube.com/watch?v=..." autocomplete="off" />
-    <button id="go">Get options</button>
+  <div class="tabs">
+    <button class="tab on" data-p="yt">YouTube Download</button>
+    <button class="tab" data-p="lf">Loop Finder</button>
   </div>
-  <div id="msg" class="msg"></div>
 
-  <div id="video" class="video">
-    <div class="head">
-      <img id="thumb" alt="" />
-      <div>
-        <h2 id="title"></h2>
-        <div class="meta" id="meta"></div>
+  <!-- ===================== YOUTUBE ===================== -->
+  <section class="panel on" id="p-yt">
+    <div class="search">
+      <input id="url" placeholder="https://www.youtube.com/watch?v=..." autocomplete="off" />
+      <button id="go">Get options</button>
+    </div>
+    <div id="msg" class="msg"></div>
+
+    <div id="video" class="card video">
+      <div class="head">
+        <img id="thumb" alt="" />
+        <div>
+          <h2 id="title"></h2>
+          <div class="meta" id="meta"></div>
+        </div>
+      </div>
+      <div class="list" id="list"></div>
+      <div class="note" id="note"></div>
+    </div>
+  </section>
+
+  <!-- ===================== LOOP FINDER ===================== -->
+  <section class="panel" id="p-lf">
+    <label class="drop" id="drop">
+      <input type="file" id="lfile" accept="video/*,.gif" hidden />
+      <div style="font-size:30px;margin-bottom:6px">⟲</div>
+      <b>Drop a video here</b> or click to choose<br/>
+      <span style="font-size:13px">It will find frames that repeat, mark the exact loop start and end, and let you extract just the loop.</span>
+    </label>
+
+    <div class="card" id="lcard" style="display:none">
+      <video id="lvid" controls playsinline></video>
+      <div class="pad">
+        <div class="status" id="lstat"><span id="lstxt">Uploading…</span><div class="bar"><i id="lsbar"></i></div></div>
+        <div id="lres" style="display:none">
+          <div class="summary" id="lsum"></div>
+        </div>
+      </div>
+
+      <div id="lmore" style="display:none">
+        <div class="pad sec">
+          <h3>Timeline — how similar every moment is to the selected frame</h3>
+          <canvas id="tl"></canvas>
+          <div class="legend">
+            <span><i style="background:var(--blue)"></i>similarity (peaks = same frame)</span>
+            <span><i style="background:rgba(52,199,123,.5)"></i>loop</span>
+            <span><i style="background:#ffcc4d"></i>same frame found</span>
+            <span><i style="background:#fff"></i>playhead</span>
+          </div>
+          <div class="ctrl" style="margin-top:12px">
+            <button class="ghost sm" id="findHere">🔍 Find this frame elsewhere</button>
+            <span id="mlabel" style="color:var(--muted);font-size:13px"></span>
+          </div>
+          <div class="chips" id="chips"></div>
+        </div>
+
+        <div class="pad sec">
+          <h3>Loop points (frame-exact)</h3>
+          <div class="grid">
+            <div class="pt">
+              <h4><span>Start frame</span><span id="sfn"></span></h4>
+              <canvas id="cs" width="320" height="180"></canvas>
+              <div class="tm" id="st"></div>
+              <div class="btns">
+                <button class="ghost sm" data-n="a,-1">◀ 1 frame</button>
+                <button class="ghost sm" data-n="a,1">1 frame ▶</button>
+                <button class="ghost sm" data-set="a">Set to playhead</button>
+                <button class="ghost sm" data-go="a">Go</button>
+              </div>
+            </div>
+            <div class="pt">
+              <h4><span>End frame (= start, not included)</span><span id="efn"></span></h4>
+              <canvas id="ce" width="320" height="180"></canvas>
+              <div class="tm" id="et"></div>
+              <div class="btns">
+                <button class="ghost sm" data-n="b,-1">◀ 1 frame</button>
+                <button class="ghost sm" data-n="b,1">1 frame ▶</button>
+                <button class="ghost sm" data-set="b">Set to playhead</button>
+                <button class="ghost sm" data-go="b">Go</button>
+              </div>
+            </div>
+          </div>
+          <div class="ctrl" style="margin-top:14px">
+            <button class="ghost" id="prev">▶ Preview loop</button>
+            <label>Match tolerance
+              <input type="range" id="tol" min="1" max="20" step="0.5" value="5" />
+              <span id="tolv">5</span>
+            </label>
+            <button class="ghost sm" id="rean">Re-analyze</button>
+          </div>
+        </div>
+
+        <div class="pad sec">
+          <h3>Extract loop</h3>
+          <div class="ctrl">
+            <label>Repeat <input type="number" id="rep" value="1" min="1" max="100" /> ×</label>
+            <label><input type="checkbox" id="aud" /> Include audio</label>
+            <button id="ext">⬇ Extract loop</button>
+            <span id="exmsg" style="color:var(--muted);font-size:13px"></span>
+          </div>
+        </div>
       </div>
     </div>
-    <div class="list" id="list"></div>
-    <div class="note" id="note"></div>
-  </div>
+    <video id="tvid" muted playsinline style="display:none"></video>
+  </section>
 </div>
 
 <script>
 const $ = id => document.getElementById(id);
-let currentUrl = "";
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+/* ---------------- tabs ---------------- */
+document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
+  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x === t));
+  document.querySelectorAll(".panel").forEach(p => p.classList.toggle("on", p.id === "p-" + t.dataset.p));
+  if (t.dataset.p === "lf") drawTL();
+});
+
+/* ================= YOUTUBE DOWNLOAD ================= */
+let currentUrl = "";
 const fmtSize = b => !b ? "size unknown" :
   b > 1e9 ? (b/1e9).toFixed(2)+" GB" : b > 1e6 ? (b/1e6).toFixed(1)+" MB" : (b/1e3).toFixed(0)+" KB";
 const fmtTime = s => { if(!s) return ""; const h=Math.floor(s/3600), m=Math.floor(s%3600/60), x=String(s%60).padStart(2,"0");
   return h ? `${h}:${String(m).padStart(2,"0")}:${x}` : `${m}:${x}`; };
 const label = h => h>=2160?"4K":h>=1440?"2K":h+"p";
-
 function setMsg(t, err=false){ $("msg").textContent = t; $("msg").className = "msg" + (err?" err":""); }
 
 $("url").addEventListener("keydown", e => { if(e.key === "Enter") $("go").click(); });
-
 $("go").onclick = async () => {
   const url = $("url").value.trim();
   if(!/youtu\.?be/.test(url)){ setMsg("Please paste a valid YouTube link.", true); return; }
@@ -93,12 +233,12 @@ $("go").onclick = async () => {
     const r = await fetch("/api/info?url=" + encodeURIComponent(url));
     const d = await r.json();
     if(!r.ok) throw new Error(d.detail || "Failed");
-    currentUrl = url; render(d); setMsg("");
+    currentUrl = url; renderYT(d); setMsg("");
   }catch(e){ setMsg(e.message, true); }
   $("go").disabled = false; $("go").textContent = "Get options";
 };
 
-function render(d){
+function renderYT(d){
   $("thumb").src = d.thumbnail || "";
   $("title").textContent = d.title;
   $("meta").textContent = [d.channel, fmtTime(d.duration)].filter(Boolean).join(" • ");
@@ -107,23 +247,20 @@ function render(d){
     info: `MP4 video${r.fps ? " • " + Math.round(r.fps) + "fps" : ""} • ~${fmtSize(r.size)}`
   }));
   rows.push({ q: "audio", badge: "Audio", hd:false, info: `M4A audio only • ~${fmtSize(d.audio_size)}` });
-
   $("list").innerHTML = rows.map(r => `
     <div class="row" data-q="${r.q}">
       <div class="badge ${r.hd ? "hd" : ""}">${r.badge}</div>
       <div class="info"><div class="txt">${r.info}</div><div class="bar"><i></i></div></div>
       <button>Download</button>
     </div>`).join("");
-  $("list").querySelectorAll(".row").forEach(row =>
-    row.querySelector("button").onclick = () => download(row));
-
+  $("list").querySelectorAll(".row").forEach(row => row.querySelector("button").onclick = () => downloadYT(row));
   $("note").textContent = d.ffmpeg
     ? "Sizes are approximate. HD files are merged on your computer, so they take a moment to prepare."
     : "ffmpeg isn't installed, so only qualities with built-in audio are shown (usually up to 360p). Install ffmpeg and restart the server to unlock 720p/1080p/4K.";
   $("video").style.display = "block";
 }
 
-async function download(row){
+async function downloadYT(row){
   const btn = row.querySelector("button"), bar = row.querySelector(".bar"),
         fill = bar.querySelector("i"), txt = row.querySelector(".txt"), orig = txt.textContent;
   btn.disabled = true; btn.innerHTML = '<span class="spin"></span>'; bar.style.display = "block"; fill.style.width = "0";
@@ -132,9 +269,8 @@ async function download(row){
       body: JSON.stringify({ url: currentUrl, quality: row.dataset.q }) });
     const { job, detail } = await r.json();
     if(!r.ok) throw new Error(detail || "Failed");
-
     while(true){
-      await new Promise(s => setTimeout(s, 700));
+      await sleep(700);
       const p = await (await fetch("/api/progress/" + job)).json();
       if(p.stage === "error") throw new Error(p.error);
       fill.style.width = (p.percent || 0) + "%";
@@ -152,6 +288,230 @@ async function download(row){
   btn.disabled = false; btn.textContent = "Download";
   setTimeout(() => { bar.style.display = "none"; fill.style.background = ""; txt.style.color = ""; txt.textContent = orig; }, 6000);
 }
+
+/* ================= LOOP FINDER ================= */
+const L = { id:null, url:null, fps:30, dur:0, a:0, b:0, res:null, curve:null, tol:5, marks:[], loop:false, preview:false };
+const vid = $("lvid"), tvid = $("tvid");
+const fmtT = s => { s = Math.max(0, s); const m = Math.floor(s/60); return `${m}:${(s - m*60).toFixed(3).padStart(6,"0")}`; };
+
+$("lfile").onchange = e => e.target.files[0] && startLoop(e.target.files[0]);
+const drop = $("drop");
+["dragenter","dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave","drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", e => e.dataTransfer.files[0] && startLoop(e.dataTransfer.files[0]));
+
+function lstatus(t, pct, err=false){
+  $("lstat").style.display = "flex"; $("lstxt").textContent = t; $("lstxt").className = err ? "err" : "";
+  $("lsbar").style.width = (pct ?? 0) + "%"; $("lsbar").parentElement.style.display = err ? "none" : "block";
+}
+
+function startLoop(file){
+  stopPreview();
+  if (L.url) URL.revokeObjectURL(L.url);
+  L.url = URL.createObjectURL(file);
+  vid.src = L.url; tvid.src = L.url;
+  $("lcard").style.display = "block"; $("lres").style.display = "none"; $("lmore").style.display = "none";
+  $("chips").innerHTML = ""; $("mlabel").textContent = "";
+  lstatus("Uploading 0%", 0);
+  const fd = new FormData(); fd.append("file", file);
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", "/api/loop/upload");
+  xhr.upload.onprogress = e => e.lengthComputable && lstatus(`Uploading ${Math.round(e.loaded*100/e.total)}%`, e.loaded*100/e.total);
+  xhr.onload = () => {
+    let d = {}; try { d = JSON.parse(xhr.responseText); } catch {}
+    if (xhr.status !== 200) return lstatus(d.detail || "Upload failed", 0, true);
+    L.id = d.id; pollLoop();
+  };
+  xhr.onerror = () => lstatus("Upload failed — is the server running?", 0, true);
+  xhr.send(fd);
+}
+
+async function pollLoop(){
+  while (true){
+    await sleep(500);
+    const r = await fetch(`/api/loop/${L.id}/status`); const p = await r.json();
+    if (!r.ok) return lstatus(p.detail, 0, true);
+    if (p.stage === "error") return lstatus(p.error, 0, true);
+    lstatus(p.stage === "comparing" ? "Comparing every frame with every other frame…" :
+            p.stage === "reading" ? `Scanning frames ${Math.round(p.percent)}%` : "Starting…", p.percent);
+    if (p.stage === "done"){
+      L.fps = p.info.fps; L.dur = p.info.duration || vid.duration || 0;
+      $("aud").disabled = !p.info.has_audio;
+      showResult(p.result); return;
+    }
+  }
+}
+
+function showResult(r){
+  L.res = r; L.tol = r.tol; $("tol").value = r.tol; $("tolv").textContent = r.tol;
+  $("lstat").style.display = "none"; $("lres").style.display = "block"; $("lmore").style.display = "block";
+  L.curve = r.curve; L.marks = r.matches || [];
+  if (r.found){
+    L.a = r.start_frame; L.b = r.end_frame; L.loop = true;
+    const pill = r.kind === "loop"
+      ? `<span class="pill">Loop found</span>`
+      : `<span class="pill warn">Loop point found</span>`;
+    const extra = r.kind === "loop"
+      ? `It repeats about <b>${r.cycles}×</b> in this video.`
+      : `The video doesn't keep repeating, but this frame comes back once, so you can make a seamless loop from it.`;
+    $("lsum").innerHTML = `${pill} Starts at <b>${fmtT(r.start)}</b> (frame ${r.start_frame}) and ends at <b>${fmtT(r.end)}</b> (frame ${r.end_frame}).
+      One loop is <b>${r.length.toFixed(3)} s</b> long (${r.frames} frames at ${+L.fps.toFixed(3)} fps). ${extra}
+      <span style="color:var(--muted);font-size:13px">Match error ${r.error} (lower is better).</span>`;
+    $("mlabel").textContent = `Start frame appears at ${L.marks.length} place(s):`;
+    renderChips();
+  } else {
+    L.loop = false; L.a = 0; L.b = Math.max(1, Math.round(L.dur * L.fps));
+    $("lsum").innerHTML = `<span class="pill warn">No loop found</span> No repeating section was found at this tolerance.
+      Try raising <b>Match tolerance</b> and re-analyzing, pause on any frame and use <b>Find this frame elsewhere</b>, or set the start and end yourself.`;
+    $("chips").innerHTML = ""; $("mlabel").textContent = "";
+  }
+  updatePoints(); drawTL();
+}
+
+function renderChips(){
+  $("chips").innerHTML = L.marks.map(t => `<span class="chip" data-t="${t}">${fmtT(t)}</span>`).join("");
+  $("chips").querySelectorAll(".chip").forEach(c => c.onclick = () => { vid.pause(); vid.currentTime = +c.dataset.t + 0.5/L.fps; });
+}
+
+/* --- loop points --- */
+const maxFrame = () => Math.max(1, Math.floor((L.dur || vid.duration || 0) * L.fps));
+function updatePoints(){
+  L.a = Math.max(0, Math.min(L.a, maxFrame() - 1));
+  L.b = Math.max(L.a + 1, Math.min(L.b, maxFrame()));
+  $("st").textContent = fmtT(L.a / L.fps); $("et").textContent = fmtT(L.b / L.fps);
+  $("sfn").textContent = "#" + L.a; $("efn").textContent = "#" + L.b;
+  $("exmsg").textContent = `${L.b - L.a} frames • ${((L.b - L.a)/L.fps).toFixed(3)} s`;
+  queueThumbs(); drawTL();
+}
+document.querySelectorAll("[data-n]").forEach(b => b.onclick = () => {
+  const [k, d] = b.dataset.n.split(","); L[k] += +d; updatePoints(); vid.pause(); vid.currentTime = (L[k] + 0.5)/L.fps;
+});
+document.querySelectorAll("[data-set]").forEach(b => b.onclick = () => {
+  L[b.dataset.set] = Math.floor(vid.currentTime * L.fps + 1e-6); updatePoints();
+});
+document.querySelectorAll("[data-go]").forEach(b => b.onclick = () => {
+  vid.pause(); vid.currentTime = (L[b.dataset.go] + 0.5)/L.fps;
+});
+
+/* --- thumbnails (grabbed in the browser from the local file) --- */
+let thumbBusy = false, thumbAgain = false;
+async function queueThumbs(){
+  if (thumbBusy){ thumbAgain = true; return; }
+  thumbBusy = true;
+  do { thumbAgain = false; await grab((L.a + 0.5)/L.fps, $("cs")); await grab((L.b + 0.5)/L.fps, $("ce")); } while (thumbAgain);
+  thumbBusy = false;
+}
+function grab(t, cv){
+  return new Promise(res => {
+    const draw = () => {
+      const c = cv.getContext("2d"), vw = tvid.videoWidth || 16, vh = tvid.videoHeight || 9;
+      c.fillStyle = "#000"; c.fillRect(0, 0, cv.width, cv.height);
+      const s = Math.min(cv.width / vw, cv.height / vh), w = vw*s, h = vh*s;
+      try { c.drawImage(tvid, (cv.width - w)/2, (cv.height - h)/2, w, h); } catch {}
+      res();
+    };
+    const go = () => {
+      const tt = Math.min(t, Math.max(0, (tvid.duration || t) - 0.001));
+      tvid.addEventListener("seeked", draw, { once:true });
+      tvid.currentTime = tt;
+      setTimeout(res, 2500);
+    };
+    tvid.readyState >= 1 ? go() : tvid.addEventListener("loadedmetadata", go, { once:true });
+  });
+}
+
+/* --- timeline --- */
+const tl = $("tl");
+function drawTL(){
+  if (!L.curve || !tl.offsetWidth) return;
+  const dpr = devicePixelRatio || 1, W = tl.offsetWidth, H = tl.offsetHeight;
+  tl.width = W*dpr; tl.height = H*dpr;
+  const c = tl.getContext("2d"); c.scale(dpr, dpr); c.clearRect(0, 0, W, H);
+  const dur = L.dur || vid.duration || 1, X = t => t / dur * W;
+  const scale = Math.max(L.tol * 5, 25);
+  // loop region
+  if (L.loop || L.b > L.a){
+    c.fillStyle = "rgba(52,199,123,.18)"; c.fillRect(X(L.a/L.fps), 0, X(L.b/L.fps) - X(L.a/L.fps), H);
+    c.fillStyle = "rgba(52,199,123,.9)"; c.fillRect(X(L.a/L.fps) - 1, 0, 2, H); c.fillRect(X(L.b/L.fps) - 1, 0, 2, H);
+  }
+  // tolerance line
+  const yT = H - 8 - (1 - Math.min(L.tol/scale, 1)) * (H - 16);
+  c.strokeStyle = "rgba(255,204,77,.35)"; c.setLineDash([4,4]); c.beginPath(); c.moveTo(0, yT); c.lineTo(W, yT); c.stroke(); c.setLineDash([]);
+  // similarity curve
+  const n = L.curve.length;
+  c.beginPath();
+  L.curve.forEach((d, i) => {
+    const x = (i + 0.5) / n * W, y = H - 8 - (1 - Math.min(d/scale, 1)) * (H - 16);
+    i ? c.lineTo(x, y) : c.moveTo(x, y);
+  });
+  c.strokeStyle = "#4da3ff"; c.lineWidth = 1.6; c.stroke();
+  c.lineTo(W, H); c.lineTo(0, H); c.closePath(); c.fillStyle = "rgba(77,163,255,.12)"; c.fill();
+  // matches
+  c.fillStyle = "#ffcc4d";
+  L.marks.forEach(t => { const x = X(t); c.fillRect(x - 1, 0, 2, H); c.beginPath(); c.arc(x, 7, 4.5, 0, 7); c.fill(); });
+  // playhead
+  c.fillStyle = "#fff"; c.fillRect(X(vid.currentTime) - 1, 0, 2, H);
+}
+tl.onclick = e => { const r = tl.getBoundingClientRect(); vid.currentTime = (e.clientX - r.left) / r.width * (L.dur || vid.duration); };
+vid.addEventListener("timeupdate", drawTL);
+vid.addEventListener("seeked", drawTL);
+addEventListener("resize", drawTL);
+
+$("findHere").onclick = async () => {
+  if (!L.id) return;
+  vid.pause();
+  const r = await fetch(`/api/loop/${L.id}/matches?t=${vid.currentTime}&tol=${L.tol}`); const d = await r.json();
+  if (!r.ok) return alert(d.detail);
+  L.curve = d.curve; L.marks = d.matches;
+  $("mlabel").textContent = `Frame at ${fmtT(d.frame_time)} appears at ${d.matches.length} place(s):`;
+  renderChips(); drawTL();
+};
+
+/* --- tolerance / re-analyze --- */
+$("tol").oninput = () => { $("tolv").textContent = $("tol").value; };
+$("rean").onclick = async () => {
+  $("rean").disabled = true; $("rean").innerHTML = '<span class="spin"></span>';
+  try {
+    const r = await fetch(`/api/loop/${L.id}/analyze?tol=${$("tol").value}`); const d = await r.json();
+    if (!r.ok) throw new Error(d.detail);
+    showResult(d);
+  } catch (e) { alert(e.message); }
+  $("rean").disabled = false; $("rean").textContent = "Re-analyze";
+};
+
+/* --- preview loop --- */
+function stopPreview(){ L.preview = false; $("prev").textContent = "▶ Preview loop"; }
+$("prev").onclick = () => {
+  if (L.preview){ stopPreview(); vid.pause(); return; }
+  L.preview = true; $("prev").textContent = "■ Stop preview";
+  vid.currentTime = L.a / L.fps; vid.play();
+  const tick = () => {
+    if (!L.preview) return;
+    const s = L.a / L.fps, e = L.b / L.fps;
+    if (vid.currentTime >= e - 0.5/L.fps || vid.currentTime < s - 0.25){ vid.currentTime = s; }
+    if (vid.paused) vid.play();
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+};
+
+/* --- extract --- */
+$("ext").onclick = async () => {
+  const btn = $("ext"); btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Cutting…';
+  try {
+    const r = await fetch(`/api/loop/${L.id}/extract`, { method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({ start_frame: L.a, end_frame: L.b, repeat: +$("rep").value || 1, audio: $("aud").checked }) });
+    if (!r.ok){ const d = await r.json().catch(() => ({})); throw new Error(d.detail || "Extract failed"); }
+    const blob = await r.blob();
+    const cd = r.headers.get("content-disposition") || "";
+    const m = cd.match(/filename\*=UTF-8''([^;]+)/) || cd.match(/filename="?([^";]+)"?/);
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+    a.download = m ? decodeURIComponent(m[1]) : "loop.mp4";
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    $("exmsg").textContent = "✓ Saved " + a.download;
+  } catch (e) { $("exmsg").textContent = "Error: " + e.message; }
+  btn.disabled = false; btn.textContent = "⬇ Extract loop";
+};
 </script>
 </body>
 </html>
