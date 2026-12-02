@@ -305,7 +305,11 @@ def _yt_download(sess: dict):
     if limit:   # fast: fetch only the first N minutes via YouTube's index, in parallel
         try:
             def go(y):
-                info = y.process_ie_result(dict(data), download=False)
+                sel = next(iter(y.build_format_selector(fmt)(
+                    {"formats": data.get("formats") or [], "incomplete_formats": False})), None)
+                if not sel:
+                    raise fastsec.Unsupported("no small format")
+                info = {"requested_formats": sel.get("requested_formats") or [sel]}
                 work = os.path.join(sess["dir"], "work")
                 os.makedirs(work, exist_ok=True)
 
