@@ -21,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
+import fastsec
 import loop
 from fastapi import File, Request, UploadFile
 from ytauth import (h264_args, video_fmt, run_ytdlp, auth_opts, clean_error, cookie_status, origin_ok, remove_cookies,
@@ -259,6 +260,34 @@ def fmt_ts(t: float) -> str:
     return (f"{int(h)}h" if h else "") + f"{int(m):02d}m{sec:06.3f}s"
 
 
+def fast_clip(opts, url, a, b, quality, exact, tmp, job):
+    """Section download via YouTube's own index (see fastsec.py). Returns (info, path)."""
+    info_opts = {k: v for k, v in opts.items()
+                 if k not in ("download_ranges", "force_keyframes_at_cuts", "external_downloader_args")}
+
+    def go(y):
+        info = y.extract_info(url, download=False)
+        end = b if b != float("inf") else float(info.get("duration") or 0)
+        if not end or end <= a:
+            raise fastsec.Unsupported("unknown end")
+        work = os.path.join(tmp, "work")
+        os.makedirs(work, exist_ok=True)
+
+        def prog(done, total):
+            job["fast"] = True
+            job["stage"] = "downloading"
+            job["downloaded"] = done
+            job["percent"] = round(done * 100 / total, 1) if total else job.get("percent", 0)
+        parts = fastsec.section_files(y, info, a, end, work, progress=prog)
+        job["stage"] = "processing"
+        audio_only = all(k == "a" for _p, _t, k in parts)
+        out = os.path.join(tmp, "clip.m4a" if audio_only else "clip.mp4")
+        fastsec.cut(parts, a, end, out, exact, h264_args())
+        shutil.rmtree(work, ignore_errors=True)
+        return info, out
+    return run_ytdlp(info_opts, go)
+
+
 def run_job(job_id: str, url: str, quality: str, start=None, end=None, browser=None, exact=False):
     job = JOBS[job_id]
     tmp = tempfile.mkdtemp(prefix="ytdl_")
@@ -310,6 +339,8 @@ def run_job(job_id: str, url: str, quality: str, start=None, end=None, browser=N
         def watch():   # the part downloader reports no progress itself: watch the file grow
             while job.get("stage") not in ("ready", "error"):
                 time.sleep(1)
+                if job.get("fast"):
+                    continue
                 try:
                     n = sum(os.path.getsize(os.path.join(tmp, f)) for f in os.listdir(tmp))
                     if n:
@@ -320,12 +351,22 @@ def run_job(job_id: str, url: str, quality: str, start=None, end=None, browser=N
         threading.Thread(target=watch, daemon=True).start()
 
     try:
-        data = run_ytdlp(opts, lambda y: y.extract_info(url, download=True))
-        files = [os.path.join(tmp, f) for f in os.listdir(tmp)
-                 if not f.endswith((".part", ".ytdl"))]
-        if not files:
-            raise RuntimeError("No file was produced")
-        path = max(files, key=os.path.getsize)
+        data, path = None, None
+        if clip:   # fast path: read YouTube's index, fetch only that part's bytes in parallel, cut locally
+            try:
+                data, path = fast_clip(opts, url, a, b, quality, exact, tmp, job)
+            except Exception as fe:
+                print("fast part download not possible, using the slower method:", str(fe)[:200])
+                for f in os.listdir(tmp):
+                    shutil.rmtree(os.path.join(tmp, f), ignore_errors=True) if os.path.isdir(os.path.join(tmp, f)) \
+                        else os.remove(os.path.join(tmp, f))
+        if path is None:
+            data = run_ytdlp(opts, lambda y: y.extract_info(url, download=True))
+            files = [os.path.join(tmp, f) for f in os.listdir(tmp)
+                     if not f.endswith((".part", ".ytdl"))]
+            if not files:
+                raise RuntimeError("No file was produced")
+            path = max(files, key=os.path.getsize)
         ext = os.path.splitext(path)[1]
         label = "audio" if quality == "audio" else f"{quality}p"
         if clip:

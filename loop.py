@@ -25,6 +25,8 @@ import uuid
 import numpy as np
 import yt_dlp
 
+import fastsec
+
 from ytauth import auth_opts, clean_error, run_ytdlp, video_fmt, h264_args
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -300,6 +302,30 @@ def _yt_download(sess: dict):
                     sess["percent"] = round(min(n / est, 0.99) * 100, 1)
     threading.Thread(target=watch, daemon=True).start()
 
+    if limit:   # fast: fetch only the first N minutes via YouTube's index, in parallel
+        try:
+            def go(y):
+                info = y.process_ie_result(dict(data), download=False)
+                work = os.path.join(sess["dir"], "work")
+                os.makedirs(work, exist_ok=True)
+
+                def prog(d, t):
+                    sess["dl_bytes"] = d
+                    sess["percent"] = round(min(d / t, 0.99) * 100, 1) if t else 0
+                parts = fastsec.section_files(y, info, 0.0, limit, work, progress=prog)
+                path = os.path.join(sess["dir"], "analysis.mp4")
+                fastsec.cut(parts, 0.0, limit, path, False, [])
+                shutil.rmtree(work, ignore_errors=True)
+                return path
+            stop.set()
+            sess["path"] = run_ytdlp(dict(base, format=fmt), go)
+            sess["percent"] = 100
+            return
+        except Exception as fe:
+            print("fast scan download not possible, using the slower method:", str(fe)[:200])
+            stop.clear()
+            threading.Thread(target=watch, daemon=True).start()
+
     opts = dict(base, format=fmt, outtmpl=os.path.join(sess["dir"], "analysis.%(ext)s"),
                 progress_hooks=[hook], retries=5, socket_timeout=30)
     if limit:
@@ -501,12 +527,31 @@ def _hq_job(jid, sess, a, b, quality, audio, repeat):
                 "download_ranges": yt_dlp.utils.download_range_func(None, [(t0, B + pad)]),
                 "progress_hooks": [hook], **auth_opts(sess.get("browser"))}   # plain copy = full speed
         job["stage"] = "downloading"
-        run_ytdlp(opts, lambda y: y.download([sess["url"]]))
-        sec = [os.path.join(out, f) for f in os.listdir(out) if f.startswith("section.")
-               and not f.endswith((".part", ".ytdl"))]
-        if not sec:
-            raise RuntimeError("Section download failed")
-        sec = max(sec, key=os.path.getsize)
+        sec = None
+        try:   # fast: fetch only this part's bytes via YouTube's index, in parallel
+            info_opts = {k: v for k, v in opts.items() if k != "download_ranges"}
+
+            def go(y):
+                info = y.extract_info(sess["url"], download=False)
+                work = os.path.join(out, "work")
+                os.makedirs(work, exist_ok=True)
+                parts = fastsec.section_files(y, info, t0, B + pad, work,
+                                              progress=lambda d, t: job.update(dl_bytes=d))
+                path = os.path.join(out, "section.mp4")
+                start = fastsec.merge_uncut(parts, path)
+                return path, start
+            sec, t0 = run_ytdlp(info_opts, go)
+        except Exception as fe:
+            print("fast loop section not possible, using the slower method:", str(fe)[:200])
+            sec = None
+            t0 = max(0.0, A - pad)
+        if sec is None:
+            run_ytdlp(opts, lambda y: y.download([sess["url"]]))
+            sec = [os.path.join(out, f) for f in os.listdir(out) if f.startswith("section.")
+                   and not f.endswith((".part", ".ytdl"))]
+            if not sec:
+                raise RuntimeError("Section download failed")
+            sec = max(sec, key=os.path.getsize)
 
         job["stage"] = "aligning"
         hq = probe(sec)
