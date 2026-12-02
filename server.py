@@ -4,6 +4,7 @@ Run:  pip install -r requirements.txt
       python server.py
 Open: http://localhost:8000
 """
+import json
 import os
 import re
 import shutil
@@ -15,6 +16,7 @@ import uvicorn
 import yt_dlp
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
@@ -39,6 +41,85 @@ def safe_name(name: str) -> str:
 @app.get("/")
 def index():
     return FileResponse(os.path.join(BASE_DIR, "index.html"))
+
+
+app.mount("/assets", StaticFiles(directory=os.path.join(BASE_DIR, "assets")), name="assets")
+
+# ---------------------------------------------------------------- Google login config
+CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
+CLIENT_ID_RE = re.compile(r"^[0-9]+-[0-9a-z]+\.apps\.googleusercontent\.com$")
+
+
+def load_config() -> dict:
+    try:
+        with open(CONFIG_FILE) as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+@app.get("/api/config")
+def get_config():
+    cid = os.environ.get("UHYTD_GOOGLE_CLIENT_ID") or load_config().get("google_client_id") or ""
+    return {"google_client_id": cid}
+
+
+class ConfigReq(BaseModel):
+    google_client_id: str
+
+
+@app.post("/api/config")
+def set_config(req: ConfigReq, request: Request):
+    if not origin_ok(request.headers.get("origin")):
+        raise HTTPException(403, "Not allowed")
+    cid = req.google_client_id.strip()
+    if cid and not CLIENT_ID_RE.match(cid):
+        raise HTTPException(400, "That doesn't look like a Google OAuth Client ID "
+                                 "(it ends with .apps.googleusercontent.com)")
+    cfg = load_config()
+    cfg["google_client_id"] = cid
+    with open(CONFIG_FILE, "w") as f:
+        json.dump(cfg, f, indent=2)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- search (no API key / quota needed)
+def _flat_list(target: str, n: int, browser: str | None):
+    opts = {"quiet": True, "no_warnings": True, "extract_flat": "in_playlist", "skip_download": True,
+            "playlistend": n, **auth_opts(browser)}
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            data = ydl.extract_info(target, download=False)
+    except Exception as e:
+        raise HTTPException(400, clean_error(e))
+    items = []
+    for e in (data.get("entries") or [])[:n]:
+        vid = e.get("id")
+        if not vid or len(vid) != 11:
+            continue
+        items.append({
+            "id": vid, "title": e.get("title") or "",
+            "channel": e.get("channel") or e.get("uploader") or data.get("channel") or "",
+            "channel_id": e.get("channel_id") or data.get("channel_id"),
+            "duration": e.get("duration"), "views": e.get("view_count"),
+            "live": e.get("live_status") == "is_live",
+        })
+    return {"title": data.get("title"), "items": items}
+
+
+@app.get("/api/search")
+def search(q: str, n: int = 24, browser: str | None = None):
+    q = q.strip()
+    if not q:
+        raise HTTPException(400, "Type something to search")
+    return _flat_list(f"ytsearch{max(1, min(60, n))}:{q}", max(1, min(60, n)), browser)
+
+
+@app.get("/api/channel")
+def channel(id: str, n: int = 48, browser: str | None = None):
+    if not re.match(r"^UC[\w-]{22}$", id):
+        raise HTTPException(400, "Bad channel id")
+    return _flat_list(f"https://www.youtube.com/channel/{id}/videos", max(1, min(150, n)), browser)
 
 
 @app.get("/api/auth")

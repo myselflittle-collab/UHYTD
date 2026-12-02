@@ -1,4 +1,24 @@
-# UHYTD — YT Downloader & Loop Finder
+# UHYTD — YouTube browser, downloader & loop finder
+
+## YouTube tab (Login with Google)
+- **Search** YouTube (works without logging in, no API key needed).
+- **Login with Google** opens Google's own account picker — it lists the Google accounts already signed in to the browser you're using (Chrome, Edge, Firefox…).
+- After login: **Subscriptions** (→ each channel's videos), **Liked videos**, **Playlists**.
+- Click a video to **watch it in the app**, then **⬇ Download** (any quality / a part) or **⟲ Find loop**.
+
+Your Google sign-in token stays in that browser tab only and goes only to Google's YouTube API (read-only). Log out revokes it.
+
+### One-time setup (free, ~5 min)
+Google requires your own Client ID for Google sign-in. Click **Google login setup** in the app for the steps:
+1. [Google Cloud Console](https://console.cloud.google.com/projectcreate) → new project `UHYTD`.
+2. Enable **YouTube Data API v3**.
+3. **Google Auth Platform** → Get started (External) → **Audience → Test users**: add the Gmail accounts that will log in (max 100 while unverified).
+4. **Clients → Create client → Web application**, Authorized JavaScript origin `http://localhost:8000`.
+5. Paste the Client ID in the app → Save (stored in `config.json`, git-ignored). Or set env var `UHYTD_GOOGLE_CLIENT_ID`.
+
+Google shows "Google hasn't verified this app" — it's your own app, click Continue.
+Note: Google login is for browsing. The **downloader** still uses the *Download login* below when YouTube asks "confirm you're not a bot" (Google doesn't let any app turn a Google sign-in into a YouTube download session).
+
 
 Paste a YouTube link → see every available resolution (4K … 144p + audio-only) with approximate sizes → click **Download** to save it in that quality, with a live progress bar.
 
