@@ -257,24 +257,65 @@ def _yt_download(sess: dict):
                       if f.get("height") and f.get("vcodec") not in (None, "none")}, reverse=True)
     scan = sess.get("scan_min")
     limit = None
-    if scan and dur and scan * 60 < dur:
+    if scan and (not dur or scan * 60 < dur):
         limit = scan * 60.0
     sess.update(title=data.get("title") or "video", name=data.get("title") or "video",
                 heights=heights, yt_duration=dur, scanned=limit or dur, stage="downloading", percent=0)
 
-    opts = dict(base,
-                format="bv*[height<=360][vcodec^=avc1]/bv*[height<=360][ext=mp4]/bv*[height<=360]/"
-                       "b[height<=360]/wv*/w/b",
-                outtmpl=os.path.join(sess["dir"], "analysis.%(ext)s"),
-                progress_hooks=[hook])
-    if limit:
-        opts["download_ranges"] = yt_dlp.utils.download_range_func(None, [(0, limit)])
+    # Let yt-dlp pick the small stream, then read it with ffmpeg ourselves so we get live progress
+    opts = dict(base, format="bv*[height<=360][vcodec^=avc1]/bv*[height<=360][ext=mp4]/bv*[height<=360]/"
+                             "b[height<=360]/wv*/w/b")
     with yt_dlp.YoutubeDL(opts) as ydl:
-        ydl.process_ie_result(data, download=True)
-    files = [f for f in os.listdir(sess["dir"]) if f.startswith("analysis.") and not f.endswith((".part", ".ytdl"))]
-    if not files:
-        raise RuntimeError("Could not download the video for analysis")
-    sess["path"] = os.path.join(sess["dir"], files[0])
+        sel = ydl.process_ie_result(data, download=False)
+    fmt = sel if sel.get("url") else (sel.get("requested_formats") or [{}])[0]
+    if not fmt.get("url"):
+        raise RuntimeError("Could not get a stream URL for this video")
+    total = limit or dur or 0
+    out = os.path.join(sess["dir"], "analysis.mp4")
+    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y"]
+    hdrs = fmt.get("http_headers") or {}
+    if hdrs:
+        cmd += ["-headers", "".join(f"{k}: {v}\r\n" for k, v in hdrs.items())]
+    cmd += ["-i", fmt["url"]]
+    if limit:
+        cmd += ["-t", f"{limit:.3f}"]
+    cmd += ["-an", "-sn", "-c", "copy", "-movflags", "+faststart", "-progress", "pipe:1", "-nostats", out]
+
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    sess["dl_last"] = time.time()
+    stalled = {"v": False}
+
+    def watchdog():
+        while p.poll() is None:
+            time.sleep(2)
+            if time.time() - sess["dl_last"] > 60:
+                stalled["v"] = True
+                p.kill()
+    threading.Thread(target=watchdog, daemon=True).start()
+
+    seen = (None, None)
+    for line in p.stdout:
+        k, _, v = line.strip().partition("=")
+        if k == "out_time_us" and v.isdigit():
+            t = int(v) / 1e6
+            sess["dl_time"] = t
+            if total:
+                sess["percent"] = round(min(t / total, 1) * 100, 1)
+        elif k == "total_size" and v.isdigit():
+            sess["dl_bytes"] = int(v)
+        elif k == "progress":
+            cur = (sess.get("dl_time"), sess.get("dl_bytes"))
+            if cur != seen:
+                seen = cur
+                sess["dl_last"] = time.time()
+    err = p.stderr.read()
+    p.wait()
+    if stalled["v"]:
+        raise RuntimeError("Download stalled for 60 s — YouTube may be throttling. "
+                           "Run 'pip install -U yt-dlp' and try again, or lower 'Scan first'.")
+    if p.returncode or not os.path.exists(out) or os.path.getsize(out) < 1000:
+        raise RuntimeError("Could not download the video for analysis: " + (err or "")[-300:])
+    sess["path"] = out
 
 
 def _job(sid: str):
@@ -364,7 +405,7 @@ def from_url(req: UrlReq):
 def status(sid: str):
     s = _get(sid)
     out = {k: s.get(k) for k in ("stage", "percent", "error", "info", "result", "source",
-                                 "title", "heights", "yt_duration", "scanned", "dl_bytes")}
+                                 "title", "heights", "yt_duration", "scanned", "dl_bytes", "dl_time")}
     return out
 
 
